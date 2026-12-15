@@ -20,6 +20,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 
 class SmartMelodyActivity : Activity() {
@@ -137,6 +138,21 @@ class SmartMelodyActivity : Activity() {
             setTextColor(Color.WHITE)
         }
         root.addView(adaptLabel)
+        root.addView(Switch(this).apply {
+            text = "خودترمیمی تدریجی ضرب‌های فرعی"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            isChecked = prefs.getBoolean("melody_self_healing_enabled", true)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("melody_self_healing_enabled", checked).apply()
+            }
+        }, params(bottom = 10))
+        root.addView(TextView(this).apply {
+            text = "ضرب‌های اصلی ثابت می‌مانند؛ اصلاح با حساسیت پایین فقط روی ضرب‌های فرعی انجام می‌شود."
+            textSize = 11f
+            setTextColor(muted)
+            setPadding(0, 0, 0, dp(8))
+        })
         root.addView(SeekBar(this).apply {
             max = 100
             progress = prefs.getInt("melody_adaptation", 60).coerceIn(0, 100)
