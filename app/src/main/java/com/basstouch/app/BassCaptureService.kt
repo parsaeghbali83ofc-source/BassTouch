@@ -26,6 +26,8 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 class BassCaptureService : Service() {
+    private data class HapticState(var activeSustainBand: Int = -1, var beatUntil: Long = 0L)
+
     companion object {
         const val ACTION_START = "com.basstouch.action.START"
         const val ACTION_LEVEL = "com.basstouch.action.LEVEL"
@@ -100,6 +102,9 @@ class BassCaptureService : Service() {
             val peakSinceBeat = DoubleArray(BassSettings.profiles.size)
             val armed = BooleanArray(BassSettings.profiles.size) { true }
             val lastBeatAt = LongArray(BassSettings.profiles.size)
+            val sustainSince = LongArray(BassSettings.profiles.size)
+            val sustainActive = BooleanArray(BassSettings.profiles.size)
+            val hapticState = HapticState()
             var filled = 0
             while (running) {
                 val count = try { record.read(readBuffer, 0, readBuffer.size, AudioRecord.READ_BLOCKING) } catch (_: Exception) { -1 }
@@ -119,7 +124,8 @@ class BassCaptureService : Service() {
                         sendBroadcast(Intent(ACTION_LEVEL).setPackage(packageName)
                             .putExtra(EXTRA_LEVEL, levels.maxOrNull() ?: 0).putExtra(EXTRA_BANDS, levels))
                         val beatLevels = IntArray(raw.size) { raw[it].toInt().coerceIn(0, 100) }
-                        applyHaptics(beatLevels, noiseFloor, peakSinceBeat, armed, lastBeatAt)
+                        applyHaptics(beatLevels, noiseFloor, peakSinceBeat, armed, lastBeatAt,
+                            sustainSince, sustainActive, hapticState)
                         filled = 0
                     }
                 }
@@ -128,43 +134,71 @@ class BassCaptureService : Service() {
     }
 
     /**
-     * Detect transient onsets independently per frequency band.
-     * Continuous loudness alone never causes repeated vibration: a band must
-     * rise above its adaptive floor, then fall enough to re-arm.
+     * Beat mode reacts to transients. Sustain mode reacts to a high energy
+     * level held for a configured time. One physical actuator means the
+     * strongest beat temporarily takes priority over a sustained vibration.
      */
     private fun applyHaptics(
         levels: IntArray,
         noiseFloor: DoubleArray,
         peakSinceBeat: DoubleArray,
         armed: BooleanArray,
-        lastBeatAt: LongArray
+        lastBeatAt: LongArray,
+        sustainSince: LongArray,
+        sustainActive: BooleanArray,
+        state: HapticState
     ) {
         val prefs = BassSettings.prefs(this)
-        if (!prefs.getBoolean(KEY_HAPTIC, true)) return
-        val globalIntensity = prefs.getInt(KEY_INTENSITY, 65).coerceIn(0, 100)
+        val v = vibrator ?: return
+        if (!prefs.getBoolean(KEY_HAPTIC, true)) {
+            if (state.activeSustainBand != -1) v.cancel()
+            state.activeSustainBand = -1
+            state.beatUntil = 0L
+            return
+        }
+        val globalIntensity = prefs.getInt(KEY_INTENSITY, 65).coerceIn(0, 150)
         val now = System.currentTimeMillis()
-        val candidates = mutableListOf<Pair<Int, Int>>()
+        val beatCandidates = mutableListOf<Pair<Int, Int>>()
 
         levels.indices.forEach { i ->
             val band = BassSettings.profiles[i]
-            if (!BassSettings.enabled(prefs, band.id)) return@forEach
             val level = levels[i].toDouble()
-            val threshold = BassSettings.threshold(prefs, band.id).toDouble()
-            val sensitivity = prefs.getInt("band_${band.id}_beat_sensitivity", 7).coerceIn(1, 40).toDouble()
-
-            if (!armed[i]) {
-                if (level < peakSinceBeat[i] * 0.55 || level < threshold * 0.65) {
-                    armed[i] = true
-                    peakSinceBeat[i] = 0.0
-                }
+            if (!BassSettings.enabled(prefs, band.id)) {
+                sustainSince[i] = 0L
+                sustainActive[i] = false
+                return@forEach
             }
 
+            // Sustain detector: threshold crossing must persist for the hold
+            // duration; a lower release threshold prevents rapid on/off chatter.
+            if (BassSettings.sustainEnabled(prefs, band.id)) {
+                val sustainThreshold = BassSettings.sustainThreshold(prefs, band.id).coerceIn(1, 100).toDouble()
+                if (level >= sustainThreshold) {
+                    if (sustainSince[i] == 0L) sustainSince[i] = now
+                    if (now - sustainSince[i] >= BassSettings.sustainHold(prefs, band.id).coerceIn(80, 2000)) {
+                        sustainActive[i] = true
+                    }
+                } else if (level < sustainThreshold * 0.78) {
+                    sustainSince[i] = 0L
+                    sustainActive[i] = false
+                }
+            } else {
+                sustainSince[i] = 0L
+                sustainActive[i] = false
+            }
+
+            // Beat detector from v0.3, independently armed for every band.
+            val threshold = BassSettings.threshold(prefs, band.id).toDouble()
+            val sensitivity = prefs.getInt("band_${band.id}_beat_sensitivity", 7).coerceIn(1, 40).toDouble()
+            if (!armed[i] && (level < peakSinceBeat[i] * 0.55 || level < threshold * 0.65)) {
+                armed[i] = true
+                peakSinceBeat[i] = 0.0
+            }
             noiseFloor[i] = if (level < noiseFloor[i]) {
                 noiseFloor[i] * 0.88 + level * 0.12
             } else {
                 noiseFloor[i] * 0.985 + level * 0.015
             }
-
             val prominence = level - noiseFloor[i]
             val minInterval = BassSettings.cooldown(prefs, band.id).coerceIn(60, 800)
             if (armed[i] && level >= threshold.coerceAtLeast(3.0) &&
@@ -173,43 +207,107 @@ class BassCaptureService : Service() {
                 armed[i] = false
                 peakSinceBeat[i] = level
                 lastBeatAt[i] = now
-                val strength = (level * globalIntensity / 100.0).toInt().coerceIn(0, 100)
-                candidates.add(i to strength)
+                val bandIntensity = BassSettings.beatIntensity(prefs, band.id).coerceIn(0, 150)
+                val strength = (level * globalIntensity / 100.0 * bandIntensity / 100.0).toInt().coerceIn(0, 100)
+                if (strength > 0) beatCandidates.add(i to strength)
             } else if (!armed[i] && level > peakSinceBeat[i]) {
                 peakSinceBeat[i] = level
             }
         }
 
-        // If several bands hit in the same analysis frame, play the strongest
-        // detected event. Each band still keeps its own detector and timing.
-        val selected = candidates.maxByOrNull { it.second } ?: return
-        val band = BassSettings.profiles[selected.first]
-        val strength = selected.second
-        if (strength <= 0) return
-
-        val duration = BassSettings.duration(prefs, band.id).coerceIn(10, 250).toLong()
-        val amplitude = (strength * 2.2).toInt().coerceIn(1, 220)
-        val v = vibrator ?: return
-        try {
-            val style = BassSettings.style(prefs, band)
-            val effect = when {
-                style == "waveform" -> VibrationEffect.createWaveform(
-                    longArrayOf(0, duration, 35, duration / 2),
-                    intArrayOf(0, amplitude, 0, (amplitude * 0.65).toInt().coerceAtLeast(1)), -1
-                )
-                style.startsWith("primitive_") && Build.VERSION.SDK_INT >= 30 -> {
-                    val primitive = style.removePrefix("primitive_").toIntOrNull()
-                    if (primitive != null && v.arePrimitivesSupported(primitive).firstOrNull() == true)
-                        VibrationEffect.startComposition().addPrimitive(
-                            primitive, (strength / 100f).coerceIn(0.1f, 1f)
-                        ).compose()
-                    else VibrationEffect.createOneShot(duration, amplitude)
-                }
-                else -> VibrationEffect.createOneShot(duration, amplitude)
+        // Beat events have priority; on a single-motor phone, two independent
+        // haptic patterns cannot physically run at the same time.
+        val selectedBeat = beatCandidates.maxByOrNull { it.second }
+        if (selectedBeat != null) {
+            val band = BassSettings.profiles[selectedBeat.first]
+            val strength = selectedBeat.second
+            val duration = BassSettings.beatDuration(prefs, band.id).coerceIn(10, 300).toLong()
+            val amplitude = (strength * 2.55).toInt().coerceIn(1, 255)
+            val style = BassSettings.beatStyle(prefs, band)
+            try {
+                v.vibrate(createBeatEffect(v, style, duration, amplitude, strength))
+            } catch (_: Exception) {
+                try { v.vibrate(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE)) } catch (_: Exception) {}
             }
-            v.vibrate(effect)
-        } catch (_: Exception) {
-            try { v.vibrate(VibrationEffect.createOneShot(duration, amplitude)) } catch (_: Exception) {}
+            state.beatUntil = now + duration + 100L
+            state.activeSustainBand = -1
+            return
+        }
+
+        if (now < state.beatUntil) return
+
+        // If several bands are sustained, the strongest one owns the actuator.
+        val sustained = levels.indices
+            .filter { sustainActive[it] }
+            .maxByOrNull { levels[it] }
+
+        if (sustained == null) {
+            if (state.activeSustainBand != -1) {
+                try { v.cancel() } catch (_: Exception) {}
+                state.activeSustainBand = -1
+            }
+            return
+        }
+
+        if (state.activeSustainBand != sustained) {
+            val band = BassSettings.profiles[sustained]
+            val bandIntensity = BassSettings.sustainIntensity(prefs, band.id).coerceIn(0, 150)
+            val strength = (levels[sustained] * globalIntensity / 100.0 * bandIntensity / 100.0)
+                .toInt().coerceIn(0, 100)
+            if (strength <= 0) {
+                if (state.activeSustainBand != -1) v.cancel()
+                state.activeSustainBand = -1
+                return
+            }
+            val amplitude = (strength * 2.55).toInt().coerceIn(1, 255)
+            try {
+                v.vibrate(createSustainEffect(BassSettings.sustainStyle(prefs, band.id), amplitude))
+                state.activeSustainBand = sustained
+            } catch (_: Exception) {
+                try { v.vibrate(VibrationEffect.createOneShot(700, VibrationEffect.DEFAULT_AMPLITUDE)) } catch (_: Exception) {}
+                state.activeSustainBand = sustained
+            }
+        }
+    }
+
+    private fun createBeatEffect(v: Vibrator, style: String, duration: Long, amplitude: Int, strength: Int): VibrationEffect {
+        val a = amplitude.coerceIn(1, 255)
+        return when {
+            style == "double_tap" -> VibrationEffect.createWaveform(
+                longArrayOf(0, duration.coerceAtMost(90), 55, duration.coerceAtMost(90)),
+                intArrayOf(0, a, 0, (a * 0.78).toInt().coerceAtLeast(1)), -1)
+            style == "triple_tap" -> VibrationEffect.createWaveform(
+                longArrayOf(0, 28, 38, 28, 38, 28),
+                intArrayOf(0, a, 0, (a * 0.82).toInt(), 0, (a * 0.65).toInt()), -1)
+            style == "heartbeat" -> VibrationEffect.createWaveform(
+                longArrayOf(0, 75, 65, 145),
+                intArrayOf(0, a, 0, (a * 0.82).toInt().coerceAtLeast(1)), -1)
+            style == "rising" -> VibrationEffect.createWaveform(
+                longArrayOf(0, 35, 25, 85),
+                intArrayOf(0, (a * 0.35).toInt().coerceAtLeast(1), 0, a), -1)
+            style == "soft_tap" -> VibrationEffect.createOneShot(duration, (a * 0.45).toInt().coerceAtLeast(1))
+            style == "thud" -> VibrationEffect.createOneShot(duration.coerceAtLeast(65), a)
+            style == "tick" || style == "click" -> VibrationEffect.createOneShot(duration.coerceAtMost(45), a)
+            style.startsWith("primitive_") && Build.VERSION.SDK_INT >= 30 -> {
+                val primitive = style.removePrefix("primitive_").toIntOrNull()
+                if (primitive != null && v.arePrimitivesSupported(primitive).firstOrNull() == true)
+                    VibrationEffect.startComposition().addPrimitive(primitive, (strength / 100f).coerceIn(0.1f, 1f)).compose()
+                else VibrationEffect.createOneShot(duration, a)
+            }
+            else -> VibrationEffect.createOneShot(duration, a)
+        }
+    }
+
+    private fun createSustainEffect(style: String, amplitude: Int): VibrationEffect {
+        val a = amplitude.coerceIn(1, 255)
+        return when (style) {
+            "soft_pulse" -> VibrationEffect.createWaveform(
+                longArrayOf(0, 500, 220, 500),
+                intArrayOf(0, (a * 0.55).toInt().coerceAtLeast(1), 0, a), 0)
+            "slow_pulse" -> VibrationEffect.createWaveform(
+                longArrayOf(0, 800, 350),
+                intArrayOf(0, a, 0), 0)
+            else -> VibrationEffect.createWaveform(longArrayOf(0, 1000), intArrayOf(0, a), 0)
         }
     }
 
