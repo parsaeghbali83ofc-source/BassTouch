@@ -229,7 +229,8 @@ class BassCaptureService : Service() {
             } catch (_: Exception) {
                 try { v.vibrate(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE)) } catch (_: Exception) {}
             }
-            state.beatUntil = now + duration + 100L
+            val effectDuration = if (style == "triple_tap") 160L else duration
+            state.beatUntil = now + effectDuration + 100L
             state.activeSustainBand = -1
             return
         }
