@@ -180,7 +180,7 @@ class SmartMelodyActivity : Activity() {
                 background = rounded(panel, 15)
             }
             card.addView(TextView(this).apply {
-                text = "${pattern.name}  •  نسل ${pattern.generation}" + if (pattern.approved) "  ✓ تأییدشده" else ""
+                text = "${pattern.name}  •  نسل ${pattern.generation}" + if (pattern.selected) "  ✓ انتخاب‌شده برای پخش" else if (pattern.approved) "  ✓ تأییدشده" else ""
                 textSize = 16f
                 setTextColor(if (pattern.approved) accent else Color.WHITE)
                 typeface = Typeface.DEFAULT_BOLD
@@ -210,11 +210,19 @@ class SmartMelodyActivity : Activity() {
                 setOnClickListener { MelodyEngine.deletePattern(this@SmartMelodyActivity, key, pattern.id); refreshPatterns() }
             }, LinearLayout.LayoutParams(0, dp(44), 1f))
             card.addView(actions)
+            card.addView(Button(this@SmartMelodyActivity).apply {
+                text = if (pattern.selected) "برای پخش انتخاب شده" else "انتخاب این ملودی برای پخش"
+                isEnabled = !pattern.selected
+                setOnClickListener {
+                    MelodyEngine.selectPattern(this@SmartMelodyActivity, key, pattern.id)
+                    refreshPatterns()
+                }
+            }, params(top = 5))
             list.addView(card, params(bottom = 9))
         }
     }
 
     private fun rounded(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
-    private fun params(bottom: Int = 0) = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(bottom) }
+    private fun params(bottom: Int = 0, top: Int = 0) = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(bottom); topMargin = dp(top) }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }
