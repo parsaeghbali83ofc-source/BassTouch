@@ -34,8 +34,17 @@ class SmartMelodyActivity : Activity() {
     private val requestCapture = 7710
     private val requestAudio = 7711
     private val uiHandler = Handler(Looper.getMainLooper())
-    private val refreshTask = object : Runnable { override fun run() { refreshTrack(); refreshAnalysis(); uiHandler.postDelayed(this, 1000L) } }
+    private val refreshTask = object : Runnable {
+        override fun run() {
+            refreshTrack()
+            refreshAnalysis()
+            val key = BassSettings.prefs(this@SmartMelodyActivity).getString("melody_current_key", "").orEmpty()
+            if (key != renderedPatternKey) refreshPatterns()
+            uiHandler.postDelayed(this, 1000L)
+        }
+    }
     private lateinit var list: LinearLayout
+    private var renderedPatternKey = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -247,6 +256,7 @@ class SmartMelodyActivity : Activity() {
         if (!::list.isInitialized) return
         list.removeAllViews()
         val key = BassSettings.prefs(this).getString("melody_current_key", "").orEmpty()
+        renderedPatternKey = key
         if (key.isBlank()) {
             list.addView(TextView(this).apply { text = "پس از شروع تحلیل زنده، برداشت‌ها اینجا نمایش داده می‌شوند."; setTextColor(muted) })
             return
@@ -279,7 +289,11 @@ class SmartMelodyActivity : Activity() {
                 text = "انتخاب و پخش"
                 setOnClickListener {
                     MelodyEngine.selectPattern(this@SmartMelodyActivity, key, pattern.id)
-                    MelodyEngine.preview(this@SmartMelodyActivity, pattern)
+                    // While capture is live, the shared EQ stream drives the selected
+                    // pattern in sync. Preview separately only when capture is stopped.
+                    if (!BassCaptureService.isCapturing) {
+                        MelodyEngine.preview(this@SmartMelodyActivity, pattern)
+                    }
                     refreshPatterns()
                 }
             }, LinearLayout.LayoutParams(0, dp(44), 1f))
