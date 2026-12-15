@@ -194,14 +194,22 @@ object MelodyEngine {
         val events = mutableListOf<MelodyEvent>()
         var previous = 0
         val step = 93L
+        var peakEnergy = 0
+        for (i in 0 until frames.length()) {
+            peakEnergy = maxOf(peakEnergy, try { frames.getJSONObject(i).optInt("e") } catch (_: Exception) { 0 })
+        }
+        // Do not reject a valid but quiet recording just because its absolute
+        // energy sits below the fixed silence floor.
+        if (peakEnergy < 2) return emptyList()
+        val fixedSilence = 9 - adaptation / 20
+        val silenceFloor = minOf(fixedSilence, maxOf(2, (peakEnergy * 0.14).toInt()))
         for (i in 0 until frames.length()) {
             val frame = try { frames.getJSONObject(i) } catch (_: Exception) { continue }
             val energy = frame.optInt("e")
             val delta = frame.optInt("d")
             val bass = frame.optInt("b")
             val high = frame.optInt("h")
-            val silence = 9 - adaptation / 20
-            if (energy < silence) { previous = energy; continue }
+            if (energy < silenceFloor) { previous = energy; continue }
             val kind = when {
                 delta > 9 -> "short"
                 energy > 58 && energy >= previous - 2 -> "long"
