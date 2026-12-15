@@ -2,6 +2,7 @@ package com.basstouch.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -79,6 +80,10 @@ class SmartMelodyActivity : Activity() {
         })
 
         val prefs = BassSettings.prefs(this)
+        root.addView(Button(this).apply {
+            text = "تنظیم کانال‌های صوتی اسمارت"
+            setOnClickListener { showChannelSelection() }
+        }, params(bottom = 8))
         root.addView(Button(this).apply {
             text = "اتصال به موسیقی و شروع تحلیل"
             setOnClickListener { connectAndAnalyze() }
@@ -185,6 +190,33 @@ class SmartMelodyActivity : Activity() {
     override fun onPause() {
         uiHandler.removeCallbacks(refreshTask)
         super.onPause()
+    }
+
+    private fun showChannelSelection() {
+        val names = arrayOf("Sub-bass", "Bass", "Low-mid", "High-mid", "High")
+        val selected = BooleanArray(5) { (MelodyEngine.channelMask(this) and (1 shl it)) != 0 }
+        AlertDialog.Builder(this)
+            .setTitle("کانال‌های ورودی Smart Melody")
+            .setMessage("اسمارت فقط کانال‌های انتخاب‌شده را برای ساخت ملودی تحلیل می‌کند. می‌توانی چند کانال یا حتی همه را فعال کنی.")
+            .setMultiChoiceItems(names, selected) { _, which, isChecked ->
+                selected[which] = isChecked
+            }
+            .setPositiveButton("ذخیره") { _, _ ->
+                var mask = 0
+                selected.forEachIndexed { index, enabled ->
+                    if (enabled) mask = mask or (1 shl index)
+                }
+                MelodyEngine.setChannelMask(this, mask)
+                refreshAnalysis()
+                android.widget.Toast.makeText(
+                    this,
+                    if (mask == 0) "همه کانال‌ها خاموش‌اند؛ برای ساخت ملودی حداقل یک کانال را روشن کن."
+                    else "کانال‌های ورودی اسمارت ذخیره شدند.",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
     }
 
     private fun connectAndAnalyze() {
