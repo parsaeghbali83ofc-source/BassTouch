@@ -131,7 +131,13 @@ class MainActivity : Activity() {
                 bassBar.progress = 0
             }
         }
-        page.addView(stopButton, marginParams(top = 8, bottom = 18).also { it.height = dp(48) })
+        page.addView(stopButton, marginParams(top = 8, bottom = 8).also { it.height = dp(48) })
+
+        val settingsButton = Button(this).apply {
+            text = "تنظیمات پیشرفته"
+            setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
+        }
+        page.addView(settingsButton, marginParams(top = 0, bottom = 18).also { it.height = dp(48) })
 
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
