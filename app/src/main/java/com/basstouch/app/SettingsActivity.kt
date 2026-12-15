@@ -200,7 +200,7 @@ class SettingsActivity : Activity() {
         }
         card.addView(sustainSwitch)
         addPatternSpinner(card, "الگوی صدای ممتد",
-            listOf("یکنواخت" to "steady", "تپش نرم" to "soft_pulse", "تپش آهسته" to "slow_pulse"),
+            listOf("یکنواخت" to "steady", "تپش نرم" to "soft_pulse", "تپش آهسته" to "slow_pulse", "موج سینوسی" to "sine_wave"),
             BassSettings.sustainStyle(prefs, b.id), "band_${b.id}_sustain_style")
         addSeekTo(card, "آستانه صدای ممتد", "سطحی که باید برای فعال شدن Sustain حفظ شود", "band_${b.id}_sustain_threshold", 10, 100,
             BassSettings.sustainThreshold(prefs, b.id), "%")
@@ -239,14 +239,19 @@ class SettingsActivity : Activity() {
 
     private fun testBeatEffect(style: String, duration: Long, amplitude: Int): android.os.VibrationEffect {
         val a = amplitude.coerceIn(1, 255)
-        return when (style) {
-            "double_tap" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 55, 55, 55), intArrayOf(0, a, 0, (a * 0.78).toInt()), -1)
-            "triple_tap" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 28, 38, 28, 38, 28), intArrayOf(0, a, 0, (a * 0.82).toInt(), 0, (a * 0.65).toInt()), -1)
-            "heartbeat" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 75, 65, 145), intArrayOf(0, a, 0, (a * 0.82).toInt()), -1)
-            "rising", "quick_rise" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 35, 25, 85), intArrayOf(0, (a * 0.35).toInt().coerceAtLeast(1), 0, a), -1)
-            "waveform" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 45, 50, 45), intArrayOf(0, a, 0, (a * 0.7).toInt()), -1)
-            "click", "tick" -> android.os.VibrationEffect.createOneShot(duration.coerceAtMost(45), a)
-            "soft_tap" -> android.os.VibrationEffect.createOneShot(duration, (a * 0.45).toInt().coerceAtLeast(1))
+        return when {
+            style == "triple_tap" -> android.os.VibrationEffect.createWaveform(
+                longArrayOf(0, 28, 38, 28, 38, 28),
+                intArrayOf(0, a, 0, (a * 0.82).toInt().coerceAtLeast(1), 0, (a * 0.65).toInt().coerceAtLeast(1)), -1)
+            style == "waveform" -> android.os.VibrationEffect.createWaveform(
+                longArrayOf(0, duration, 35, duration / 2),
+                intArrayOf(0, a, 0, (a * 0.65).toInt().coerceAtLeast(1)), -1)
+            style.startsWith("primitive_") && Build.VERSION.SDK_INT >= 30 -> {
+                val primitive = style.removePrefix("primitive_").toIntOrNull()
+                if (primitive != null && vibrator.arePrimitivesSupported(primitive).firstOrNull() == true)
+                    android.os.VibrationEffect.startComposition().addPrimitive(primitive, (a / 255f).coerceIn(0.1f, 1f)).compose()
+                else android.os.VibrationEffect.createOneShot(duration, a)
+            }
             else -> android.os.VibrationEffect.createOneShot(duration, a)
         }
     }
@@ -260,26 +265,26 @@ class SettingsActivity : Activity() {
         val effect = when (style) {
             "soft_pulse" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 450, 180, 450), intArrayOf(0, (amplitude * 0.55).toInt(), 0, amplitude), -1)
             "slow_pulse" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 700, 300), intArrayOf(0, amplitude, 0), -1)
+            "sine_wave" -> createSineWaveform(amplitude, 2)
             else -> android.os.VibrationEffect.createOneShot(1200, amplitude)
         }
         vibrator.vibrate(effect)
     }
 
+    private fun createSineWaveform(amplitude: Int, cycles: Int): android.os.VibrationEffect {
+        val stepsPerCycle = 24
+        val totalSteps = stepsPerCycle * cycles.coerceAtLeast(1)
+        val timings = LongArray(totalSteps) { 50L }
+        val amplitudes = IntArray(totalSteps) { index ->
+            val phase = 2.0 * Math.PI * (index % stepsPerCycle) / stepsPerCycle - Math.PI / 2.0
+            (amplitude * ((kotlin.math.sin(phase) + 1.0) / 2.0)).toInt().coerceIn(0, 255)
+        }
+        return android.os.VibrationEffect.createWaveform(timings, amplitudes, -1)
+    }
+
     private fun beatStyles(): List<Pair<String, String>> {
-        val options = mutableListOf(
-            "ضربه نرم" to "soft_tap",
-            "ضربه معمولی" to "oneshot",
-            "ضربه سنگین" to "thud",
-            "دو ضربه" to "double_tap",
-            "سه ضربه" to "triple_tap",
-            "ضربان قلب" to "heartbeat",
-            "اوج‌گیرنده" to "rising",
-            "کلیک کوتاه" to "click",
-            "تیک" to "tick",
-            "اوج سریع" to "quick_rise",
-            "موج" to "waveform"
-        )
-        options.addAll(availableStyles().filter { it.second.startsWith("primitive_") })
+        val options = availableStyles().toMutableList()
+        options.add("Triple" to "triple_tap")
         return options
     }
 
