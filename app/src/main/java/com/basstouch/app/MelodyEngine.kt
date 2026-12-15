@@ -48,6 +48,12 @@ object MelodyEngine {
     @Volatile private var liveBeatIntervalMs = 0L
     private var lastLiveOnsetAt = 0L
     private val liveOnsets = mutableListOf<Long>()
+    @Volatile private var liveOnsetPlaybackPosition = -1L
+    @Volatile private var liveOnsetSequence = 0L
+    private var processedOnsetSequence = 0L
+    private val secondaryTimingAdjustments = mutableMapOf<Long, Long>()
+    private var selfHealingObserved = 0
+    private var selfHealingMatched = 0
 
     // Playback has its own clock and thread; it never depends on receiving the next FFT frame.
     private var playbackThread: HandlerThread? = null
@@ -113,6 +119,12 @@ object MelodyEngine {
             liveBeatIntervalMs = 0L
             lastLiveOnsetAt = 0L
             liveOnsets.clear()
+            liveOnsetPlaybackPosition = -1L
+            liveOnsetSequence = 0L
+            processedOnsetSequence = 0L
+            secondaryTimingAdjustments.clear()
+            selfHealingObserved = 0
+            selfHealingMatched = 0
         }
         prefs.edit()
             .putString("melody_current_title", name.first)
@@ -121,9 +133,14 @@ object MelodyEngine {
             .apply()
 
         val safeBands = IntArray(5) { i -> levels.getOrElse(i) { 0 }.coerceIn(0, 100) }
-        val energy = ((safeBands[0] * 1.35 + safeBands[1] * 1.15 +
-            safeBands[2] + safeBands[3] * 0.8 + safeBands[4] * 0.65) / 4.95)
-            .toInt().coerceIn(0, 100)
+        val channelMask = prefs.getInt("melody_eq_channel_mask", 31).coerceIn(0, 31)
+        val weights = doubleArrayOf(1.35, 1.15, 1.0, 0.8, 0.65)
+        val activeWeight = weights.indices.filter { (channelMask and (1 shl it)) != 0 }
+            .sumOf { weights[it] }
+        val energy = if (activeWeight <= 0.0) 0 else
+            (weights.indices.filter { (channelMask and (1 shl it)) != 0 }
+                .sumOf { safeBands[it] * weights[it] } / activeWeight)
+                .toInt().coerceIn(0, 100)
         val delta = energy - previousEnergy
         val elapsed = (SystemClock.elapsedRealtime() - sessionStartElapsed).coerceAtLeast(0L)
         val relativePosition = if (playback >= 0L && sessionStartPlayback >= 0L)
@@ -139,14 +156,15 @@ object MelodyEngine {
             .put("bands", bandsJson))
         if (session.size > 12000) session.removeAt(0)
         previousEnergy = energy
-        updateLiveRhythm(energy, delta)
+        updateLiveRhythm(energy, delta, playback)
+        adaptSecondaryTiming(context, playback)
 
         // Persist frequently enough that the studio's live counters do not lag.
         if (session.size % 4 == 0) persistSession(context)
         // Playback is intentionally not called here. The independent scheduler owns output.
     }
 
-    private fun updateLiveRhythm(energy: Int, delta: Int) {
+    private fun updateLiveRhythm(energy: Int, delta: Int, playbackPosition: Long) {
         liveEnergy = energy.coerceIn(0, 100)
         val now = SystemClock.elapsedRealtime()
         if (energy >= 12 && delta >= 7 && now - lastLiveOnsetAt >= 180L) {
@@ -162,7 +180,65 @@ object MelodyEngine {
                 }
             }
             lastLiveOnsetAt = now
+            if (playbackPosition >= 0L) {
+                liveOnsetPlaybackPosition = playbackPosition
+                liveOnsetSequence++
+            }
         }
+    }
+
+    /**
+     * Low-gain online correction: bass anchors remain immutable; only upper/mid accents
+     * may drift by at most 90 ms toward a nearby real onset. No regeneration is performed.
+     */
+    private fun adaptSecondaryTiming(context: Context, playbackPosition: Long) {
+        if (playbackPosition < 0L || liveOnsetSequence == processedOnsetSequence) return
+        processedOnsetSequence = liveOnsetSequence
+        val prefs = BassSettings.prefs(context)
+        if (!prefs.getBoolean("melody_self_healing_enabled", true)) return
+        if (playbackPatternId.isBlank() || playbackAnchorPosition < 0L ||
+            cachedPatternEvents.isEmpty()) return
+
+        val baseCycle = cachedPatternCycleDuration.coerceAtLeast(1200L)
+        val adaptation = prefs.getInt("melody_adaptation", 60).coerceIn(0, 100) / 100.0
+        val tempoScale = if (adaptation > 0.0 && liveBeatIntervalMs > 0L)
+            (liveBeatIntervalMs.toDouble() / (baseCycle / 4L).coerceAtLeast(1L))
+                .coerceIn(0.75, 1.30) else 1.0
+        val effectiveCycle = (baseCycle * tempoScale).toLong().coerceAtLeast(900L)
+        val observedAt = liveOnsetPlaybackPosition
+        val cycleIndex = ((observedAt - playbackAnchorPosition).coerceAtLeast(0L) / effectiveCycle)
+        var nearest: MelodyEvent? = null
+        var nearestError = Long.MAX_VALUE
+        var nearestOccurrence = -1L
+        for (cycle in (cycleIndex - 1L).coerceAtLeast(0L)..(cycleIndex + 1L)) {
+            for (event in cachedPatternEvents) {
+                val occurrence = playbackAnchorPosition + cycle * effectiveCycle +
+                    (event.at * tempoScale).toLong() + (secondaryTimingAdjustments[event.at] ?: 0L)
+                val error = observedAt - occurrence
+                if (abs(error) < abs(nearestError)) {
+                    nearest = event
+                    nearestError = error
+                    nearestOccurrence = occurrence
+                }
+            }
+        }
+        selfHealingObserved++
+        if (nearest != null && abs(nearestError) <= 170L) {
+            selfHealingMatched++
+            if (nearest.kind == "accent" || nearest.kind == "texture") {
+                val current = secondaryTimingAdjustments[nearest.at] ?: 0L
+                val correction = (nearestError * 0.08).toLong()
+                secondaryTimingAdjustments[nearest.at] = (current + correction).coerceIn(-90L, 90L)
+            }
+        }
+    }
+
+    fun selfHealingStatus(context: Context): String {
+        if (!BassSettings.prefs(context).getBoolean("melody_self_healing_enabled", true))
+            return "خودترمیمی خاموش"
+        if (selfHealingObserved < 3) return "خودترمیمی: در حال جمع‌آوری نمونه"
+        val accuracy = (selfHealingMatched * 100.0 / selfHealingObserved).toInt()
+        return "هم‌زمانی تشخیص‌ها: $accuracy% • نمونه: $selfHealingObserved"
     }
 
     private fun startPlaybackScheduler(context: Context, key: String, id: String) {
@@ -255,6 +331,10 @@ object MelodyEngine {
             cachedPatternEvents = pattern.events
                 .map { it.copy(at = it.at % cachedPatternCycleDuration) }
                 .sortedBy { it.at }
+            secondaryTimingAdjustments.clear()
+            selfHealingObserved = 0
+            selfHealingMatched = 0
+            processedOnsetSequence = liveOnsetSequence
             playbackLastEventAbsolute = -1L
         }
         if (cachedPatternEvents.isEmpty()) return
@@ -269,7 +349,9 @@ object MelodyEngine {
         val candidates = mutableListOf<Pair<Long, MelodyEvent>>()
         for (cycle in currentCycle..(currentCycle + 1L)) {
             for (event in cachedPatternEvents) {
-                val at = cycle * effectiveCycle + (event.at * tempoScale).toLong()
+                val adjustment = if (event.kind == "bass" || event.kind == "bass_sustain") 0L
+                    else secondaryTimingAdjustments[event.at] ?: 0L
+                val at = cycle * effectiveCycle + (event.at * tempoScale).toLong() + adjustment
                 if (at > playbackLastEventAbsolute) candidates.add(at to event)
             }
         }
