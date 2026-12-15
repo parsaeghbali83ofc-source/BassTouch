@@ -4,6 +4,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.media.session.MediaSessionManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -11,6 +13,7 @@ import android.os.VibratorManager
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 data class MelodyEvent(val at: Long, val duration: Int, val strength: Int, val kind: String)
 data class MelodyPattern(
@@ -20,7 +23,8 @@ data class MelodyPattern(
     val generation: Int,
     val approved: Boolean,
     val selected: Boolean,
-    val events: List<MelodyEvent>
+    val events: List<MelodyEvent>,
+    val cycleDurationMs: Long = 0L
 )
 
 /**
@@ -39,6 +43,24 @@ object MelodyEngine {
     private var lastPlaybackPosition = -1L
     private var cachedPatternId = ""
     private var cachedPatternEvents: List<MelodyEvent> = emptyList()
+    private var cachedPatternCycleDuration = 2000L
+    @Volatile private var liveEnergy = 0
+    @Volatile private var liveBeatIntervalMs = 0L
+    private var lastLiveOnsetAt = 0L
+    private val liveOnsets = mutableListOf<Long>()
+
+    // Playback has its own clock and thread; it never depends on receiving the next FFT frame.
+    private var playbackThread: HandlerThread? = null
+    private var playbackHandler: Handler? = null
+    private var playbackRunnable: Runnable? = null
+    private var playbackExpectedKey = ""
+    private var playbackPatternId = ""
+    private var playbackAnchorPosition = -1L
+    private var playbackLastPosition = -1L
+    private var playbackLastEventAbsolute = -1L
+    private var playbackLastTrackCheck = 0L
+    private var playbackTrackMatches = false
+
     private val session = mutableListOf<JSONObject>()
 
     fun currentMedia(context: Context): Pair<String, String> = try {
@@ -113,6 +135,7 @@ object MelodyEngine {
             .put("bands", bandsJson))
         if (session.size > 12000) session.removeAt(0)
         previousEnergy = energy
+        updateLiveRhythm(energy, delta)
 
         // Persist frequently enough that the studio's live counters do not lag.
         if (session.size % 4 == 0) persistSession(context)
@@ -124,32 +147,171 @@ object MelodyEngine {
         }
     }
 
-    private fun playSelectedAtPosition(context: Context, key: String, position: Long, vibrator: Vibrator) {
+    private fun updateLiveRhythm(energy: Int, delta: Int) {
+        liveEnergy = energy.coerceIn(0, 100)
+        val now = SystemClock.elapsedRealtime()
+        if (energy >= 12 && delta >= 7 && now - lastLiveOnsetAt >= 180L) {
+            if (lastLiveOnsetAt > 0L) {
+                val interval = now - lastLiveOnsetAt
+                if (interval in 300L..1200L) {
+                    liveOnsets.add(interval)
+                    while (liveOnsets.size > 7) liveOnsets.removeAt(0)
+                    val sorted = liveOnsets.sorted()
+                    val median = sorted[sorted.size / 2]
+                    liveBeatIntervalMs = if (liveBeatIntervalMs == 0L) median
+                        else (liveBeatIntervalMs * 0.65 + median * 0.35).toLong()
+                }
+            }
+            lastLiveOnsetAt = now
+        }
+    }
+
+    private fun startPlaybackScheduler(context: Context, key: String, id: String) {
+        stopPlaybackScheduler()
+        playbackExpectedKey = key
+        playbackPatternId = id
+        playbackAnchorPosition = -1L
+        playbackLastPosition = -1L
+        playbackLastEventAbsolute = -1L
+        playbackLastTrackCheck = 0L
+        playbackTrackMatches = false
+        val thread = HandlerThread("BassTouch-Melody-Playback").apply { start() }
+        val handler = Handler(thread.looper)
+        playbackThread = thread
+        playbackHandler = handler
+        val appContext = context.applicationContext
+        val task = object : Runnable {
+            override fun run() {
+                runPlaybackTick(appContext)
+                playbackHandler?.postDelayed(this, 24L)
+            }
+        }
+        playbackRunnable = task
+        handler.post(task)
+    }
+
+    private fun stopPlaybackScheduler() {
+        playbackRunnable?.let { playbackHandler?.removeCallbacks(it) }
+        playbackRunnable = null
+        playbackHandler = null
+        playbackThread?.quitSafely()
+        playbackThread = null
+        playbackExpectedKey = ""
+        playbackPatternId = ""
+        playbackAnchorPosition = -1L
+        playbackLastPosition = -1L
+        playbackLastEventAbsolute = -1L
+        playbackTrackMatches = false
+    }
+
+    @Synchronized
+    private fun runPlaybackTick(context: Context) {
         val prefs = BassSettings.prefs(context)
-        val id = prefs.getString("active_pattern_$key", "").orEmpty()
-        if (id.isBlank()) return // No vibration until the user selects a generated pattern.
-        if (id != cachedPatternId) {
-            cachedPatternId = id
-            cachedPatternEvents = patterns(context, key).firstOrNull { it.id == id }?.events.orEmpty()
-            lastPlayedEventAt = position - 48L
-            lastPlaybackPosition = position
+        val activeId = prefs.getString("active_pattern_$playbackExpectedKey", "").orEmpty()
+        if (playbackExpectedKey.isBlank() || activeId.isBlank() || activeId != playbackPatternId) return
+        if (prefs.getString("operation_mode", "smart_beat") != "smart_melody" ||
+            !prefs.getBoolean(BassCaptureService.KEY_HAPTIC, true)) return
+
+        val now = SystemClock.elapsedRealtime()
+        if (now - playbackLastTrackCheck >= 750L) {
+            playbackLastTrackCheck = now
+            val media = identity(context)
+            val currentKey = (media.first + "|" + media.second).lowercase().hashCode().toUInt().toString(16)
+            playbackTrackMatches = currentKey == playbackExpectedKey
+            if (!playbackTrackMatches) {
+                try { getPlaybackVibrator(context).cancel() } catch (_: Exception) {}
+                playbackAnchorPosition = -1L
+                playbackLastPosition = -1L
+                playbackLastEventAbsolute = -1L
+            }
         }
-        if (lastPlaybackPosition >= 0L && position + 180L < lastPlaybackPosition) lastPlayedEventAt = position - 48L
-        val due = cachedPatternEvents.firstOrNull {
-            it.at > maxOf(lastPlayedEventAt, position - 140L) && it.at <= position + 48L
+        if (!playbackTrackMatches) return
+
+        val position = currentPlaybackPosition(context)
+        // A paused/stopped player has no advancing MediaSession clock. Wait without vibrating.
+        if (position < 0L) {
+            playbackLastPosition = -1L
+            return
         }
-        if (due != null) {
-            val intensity = prefs.getInt(BassCaptureService.KEY_INTENSITY, 65).coerceIn(0, 150)
-            try {
-                vibrator.cancel()
-                vibrator.vibrate(VibrationEffect.createOneShot(
-                    due.duration.toLong().coerceIn(10L, 250L),
-                    (due.strength * intensity / 65.0 * 2.55).toInt().coerceIn(1, 255)
+        if (playbackAnchorPosition < 0L) {
+            playbackAnchorPosition = position
+            playbackLastPosition = position
+            playbackLastEventAbsolute = -1L
+        } else if (playbackLastPosition >= 0L &&
+            (position < playbackLastPosition - 250L || position - playbackLastPosition > 1500L)) {
+            // A seek or track-position discontinuity starts a fresh phrase at the new position.
+            playbackAnchorPosition = position
+            playbackLastEventAbsolute = -1L
+        }
+        playbackLastPosition = position
+        val elapsed = (position - playbackAnchorPosition).coerceAtLeast(0L)
+
+        if (playbackPatternId != cachedPatternId) {
+            val pattern = patterns(context, playbackExpectedKey).firstOrNull { it.id == playbackPatternId }
+                ?: return
+            cachedPatternId = pattern.id
+            cachedPatternEvents = pattern.events.sortedBy { it.at }
+            cachedPatternCycleDuration = pattern.cycleDurationMs.takeIf { it > 0L }
+                ?: inferCycleDuration(pattern.events)
+            playbackLastEventAbsolute = -1L
+        }
+        if (cachedPatternEvents.isEmpty()) return
+
+        val baseCycle = cachedPatternCycleDuration.coerceAtLeast(1200L)
+        val baseBeat = (baseCycle / 4L).coerceAtLeast(1L)
+        val adaptation = prefs.getInt("melody_adaptation", 60).coerceIn(0, 100) / 100.0
+        val tempoScale = if (adaptation > 0.0 && liveBeatIntervalMs > 0L)
+            (liveBeatIntervalMs.toDouble() / baseBeat).coerceIn(0.75, 1.30) else 1.0
+        val effectiveCycle = (baseCycle * tempoScale).toLong().coerceAtLeast(900L)
+        val currentCycle = elapsed / effectiveCycle
+        val candidates = mutableListOf<Pair<Long, MelodyEvent>>()
+        for (cycle in currentCycle..(currentCycle + 1L)) {
+            for (event in cachedPatternEvents) {
+                val at = cycle * effectiveCycle + (event.at * tempoScale).toLong()
+                if (at > playbackLastEventAbsolute) candidates.add(at to event)
+            }
+        }
+        candidates.sortBy { it.first }
+
+        // Skip stale events instead of firing a burst after a slow frame or scheduler pause.
+        candidates.filter { it.first < elapsed - 100L }.forEach {
+            playbackLastEventAbsolute = maxOf(playbackLastEventAbsolute, it.first)
+        }
+        val due = candidates.firstOrNull {
+            it.first > playbackLastEventAbsolute && it.first >= elapsed - 100L && it.first <= elapsed + 45L
+        } ?: return
+
+        val energyFactor = (1.0 - adaptation) + adaptation * (0.30 + 0.70 * liveEnergy / 100.0)
+        val intensity = prefs.getInt(BassCaptureService.KEY_INTENSITY, 65).coerceIn(0, 150)
+        val amplitude = (due.second.strength * intensity / 65.0 * energyFactor * 2.55)
+            .toInt().coerceIn(1, 255)
+        try {
+            getPlaybackVibrator(context).apply {
+                cancel()
+                vibrate(VibrationEffect.createOneShot(
+                    due.second.duration.toLong().coerceIn(10L, 220L), amplitude
                 ))
-                lastPlayedEventAt = due.at
-            } catch (_: Exception) {}
+            }
+            playbackLastEventAbsolute = due.first
+        } catch (_: Exception) {
+            playbackLastEventAbsolute = due.first
         }
-        lastPlaybackPosition = position
+    }
+
+    private fun getPlaybackVibrator(context: Context): Vibrator =
+        if (Build.VERSION.SDK_INT >= 31)
+            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+        else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        }
+
+    private fun inferCycleDuration(events: List<MelodyEvent>): Long {
+        if (events.isEmpty()) return 2000L
+        val intervals = events.sortedBy { it.at }.zipWithNext { a, b -> b.at - a.at }
+            .filter { it in 250L..1200L }.sorted()
+        val beat = if (intervals.isEmpty()) 500L else intervals[intervals.size / 2]
+        return beat.coerceIn(320L, 1000L) * 4L
     }
 
     @Synchronized
@@ -220,8 +382,9 @@ object MelodyEngine {
         if (key.isBlank()) return 0
         val frames = currentFrames(context)
         if (frames.size < 5) return 0
-        val events = extractEvents(frames)
-        if (events.isEmpty()) return 0
+        val sourceEvents = extractEvents(frames)
+        if (sourceEvents.isEmpty()) return 0
+        val (events, cycleDuration) = composeLoop(sourceEvents)
 
         val library = readLibrary(context)
         val existing = library.optJSONArray(key) ?: JSONArray()
@@ -230,12 +393,37 @@ object MelodyEngine {
             val item = existing.optJSONObject(i) ?: continue
             if (item.optBoolean("approved") || item.optInt("generation", 1) > 1) retained.put(item)
         }
-        retained.put(patternJson("A", null, 1, events))
-        retained.put(patternJson("B", null, 1, transform(events, 1.12, 0.92)))
-        retained.put(patternJson("C", null, 1, transform(events, 0.86, 1.08)))
+        retained.put(patternJson("A", null, 1, events, cycleDuration))
+        retained.put(patternJson("B", null, 1, transform(events, 1.12, 0.92), cycleDuration))
+        retained.put(patternJson("C", null, 1, transform(events, 0.86, 1.08), cycleDuration))
         library.put(key, retained)
         writeLibrary(context, library)
         return 3
+    }
+
+    private fun composeLoop(source: List<MelodyEvent>): Pair<List<MelodyEvent>, Long> {
+        if (source.isEmpty()) return emptyList<MelodyEvent>() to 2000L
+        val intervals = source.sortedBy { it.at }.zipWithNext { a, b -> b.at - a.at }
+            .filter { it in 250L..1200L }.sorted()
+        val beatMs = (if (intervals.isEmpty()) 500L else intervals[intervals.size / 2])
+            .coerceIn(320L, 1000L)
+        val cycleDuration = beatMs * 4L
+        val step = (beatMs / 4L).coerceAtLeast(60L)
+        val slots = Array(16) { mutableListOf<MelodyEvent>() }
+        source.forEach { event ->
+            val slot = (((event.at % cycleDuration).toDouble() / step).roundToInt()).coerceIn(0, 15)
+            slots[slot].add(event)
+        }
+        val loop = slots.mapIndexedNotNull { index, items ->
+            if (items.isEmpty()) null else {
+                val average = items.map { it.strength }.average()
+                val peak = items.maxOf { it.strength }
+                val strength = (average * 0.55 + peak * 0.45).toInt().coerceIn(8, 100)
+                val strongest = items.maxByOrNull { it.strength }!!
+                MelodyEvent(index * step, items.maxOf { it.duration }.coerceIn(18, 180), strength, strongest.kind)
+            }
+        }
+        return loop to cycleDuration
     }
 
     private fun extractEvents(frames: List<JSONObject>): List<MelodyEvent> {
@@ -297,11 +485,13 @@ object MelodyEngine {
         if (!alreadyEvolved) {
             val events = readEvents(parent)
             val generation = parent.optInt("generation", 1) + 1
-            list.put(patternJson("قوی‌تر", id, generation, transform(events, 1.20, 1.10)))
-            list.put(patternJson("ملایم‌تر", id, generation, transform(events, 0.82, 0.88)))
+            val cycleDuration = parent.optLong("cycleDurationMs", inferCycleDuration(events))
+            list.put(patternJson("قوی‌تر", id, generation, transform(events, 1.20, 1.10), cycleDuration))
+            list.put(patternJson("ملایم‌تر", id, generation, transform(events, 0.82, 0.88), cycleDuration))
         }
         library.put(key, list)
         writeLibrary(context, library)
+        startPlaybackScheduler(context, key, id)
         return 2
     }
 
@@ -313,7 +503,8 @@ object MelodyEngine {
                 item.optString("id"), item.optString("name"),
                 item.optString("parent").ifBlank { null },
                 item.optInt("generation", 1), item.optBoolean("approved"),
-                item.optBoolean("selected"), readEvents(item)
+                item.optBoolean("selected"), readEvents(item),
+                item.optLong("cycleDurationMs", inferCycleDuration(readEvents(item)))
             )
         }
     }
@@ -330,8 +521,13 @@ object MelodyEngine {
         writeLibrary(context, library)
         BassSettings.prefs(context).edit().putString("active_pattern_$key", id).apply()
         cachedPatternId = ""
-        lastPlayedEventAt = -1L
+        cachedPatternEvents = emptyList()
+        cachedPatternCycleDuration = patternCycleDuration(context, key, id)
+        startPlaybackScheduler(context, key, id)
     }
+
+    private fun patternCycleDuration(context: Context, key: String, id: String): Long =
+        patterns(context, key).firstOrNull { it.id == id }?.cycleDurationMs ?: 2000L
 
     @Synchronized
     fun clearSelection(context: Context, key: String) {
@@ -371,10 +567,8 @@ object MelodyEngine {
     }
 
     fun stopPlayback(context: Context) {
-        val vibrator = if (Build.VERSION.SDK_INT >= 31)
-            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
-        else { @Suppress("DEPRECATION") context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator }
-        try { vibrator.cancel() } catch (_: Exception) {}
+        stopPlaybackScheduler()
+        try { getPlaybackVibrator(context).cancel() } catch (_: Exception) {}
     }
 
     fun preview(context: Context, pattern: MelodyPattern) {
@@ -401,7 +595,10 @@ object MelodyEngine {
         } catch (_: Exception) {}
     }
 
-    private fun patternJson(name: String, parent: String?, generation: Int, events: List<MelodyEvent>): JSONObject {
+    private fun patternJson(
+        name: String, parent: String?, generation: Int, events: List<MelodyEvent>,
+        cycleDurationMs: Long = inferCycleDuration(events)
+    ): JSONObject {
         val array = JSONArray()
         events.forEach { array.put(JSONObject()
             .put("at", it.at).put("duration", it.duration)
@@ -410,7 +607,8 @@ object MelodyEngine {
             .put("id", "m${System.currentTimeMillis()}${(0..999).random()}")
             .put("name", name).put("parent", parent ?: "")
             .put("generation", generation).put("approved", false)
-            .put("selected", false).put("events", array)
+            .put("selected", false).put("cycleDurationMs", cycleDurationMs)
+            .put("events", array)
     }
 
     private fun readEvents(item: JSONObject): List<MelodyEvent> {

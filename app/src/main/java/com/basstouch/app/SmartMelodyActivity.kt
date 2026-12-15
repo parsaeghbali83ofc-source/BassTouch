@@ -288,14 +288,14 @@ class SmartMelodyActivity : Activity() {
             })
             val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             actions.addView(Button(this@SmartMelodyActivity).apply {
-                text = "انتخاب و پخش"
+                text = "انتخاب و اجرای همگام"
                 setOnClickListener {
                     MelodyEngine.selectPattern(this@SmartMelodyActivity, key, pattern.id)
-                    // While capture is live, the shared EQ stream drives the selected
-                    // pattern in sync. Preview separately only when capture is stopped.
-                    if (!BassCaptureService.isCapturing) {
-                        MelodyEngine.preview(this@SmartMelodyActivity, pattern)
-                    }
+                    android.widget.Toast.makeText(
+                        this@SmartMelodyActivity,
+                        "الگو انتخاب شد؛ با پخش آهنگ، اجرای همگام شروع می‌شود.",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
                     refreshPatterns()
                 }
             }, LinearLayout.LayoutParams(0, dp(44), 1f))
