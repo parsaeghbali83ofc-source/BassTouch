@@ -56,7 +56,7 @@ class VisualizerActivity : Activity() {
                 if (state == 3 || state == 5) mutedCount++
             }
             output.text = when {
-                merged > 1 -> "DYNAMIC THUD 2  •  $merged HITS"
+                merged > 1 -> "MERGED THUD 2  •  $merged BANDS"
                 played > 0 && mutedCount > 0 -> "$played PLAYING  •  $mutedCount SILENCED"
                 played > 0 -> "$played ACTIVE OUTPUT(S)"
                 mutedCount > 0 -> "$mutedCount DETECTED  •  SILENCED"
