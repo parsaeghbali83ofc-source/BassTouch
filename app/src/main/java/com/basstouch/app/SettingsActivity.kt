@@ -123,7 +123,7 @@ class SettingsActivity : Activity() {
             root.removeAllViews()
             buildSettings()
         }
-        addText("نسخه ۰.۶: Visualizer زنده و Thud 2 پویا برای اجرای خوشه‌ای ضرب چند باند.")
+        addText("نسخه ۰.۷: دنباله Sustain مستقل برای Thud 2، تاریخچه خروجی و کنترل سریع Beat/Sustain در اکولایزر.")
     }
 
     private fun addBand(b: BandProfile) {
@@ -438,8 +438,10 @@ class SettingsActivity : Activity() {
                 put("gain", BassSettings.gain(prefs, b.id)); put("threshold", BassSettings.threshold(prefs, b.id))
                 put("beat_sensitivity", BassSettings.beatSensitivity(prefs, b.id))
                 put("curve", BassSettings.curve(prefs, b.id))
+                put("beat_enabled", BassSettings.beatEnabled(prefs, b.id))
                 put("beat_style", BassSettings.beatStyle(prefs, b))
                 put("beat_intensity", BassSettings.beatIntensity(prefs, b.id))
+                put("thud2_sustain_ms", BassSettings.thud2Sustain(prefs, b.id))
                 put("beat_duration_ms", BassSettings.beatDuration(prefs, b.id))
                 put("cooldown_ms", BassSettings.cooldown(prefs, b.id))
                 put("sustain_enabled", BassSettings.sustainEnabled(prefs, b.id))
