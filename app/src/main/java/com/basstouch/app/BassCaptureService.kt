@@ -250,7 +250,7 @@ class BassCaptureService : Service() {
                 v.vibrate(VibrationEffect.createOneShot(28L, (fallback.second * 2.55).toInt().coerceIn(1, 255)))
             }
             dynamicThuds.forEach { (index, _) -> visualState[index] = if (dynamicThuds.size > 1) 2 else 1 }
-            val effectDuration = dynamicThuds.size * 52L
+            val effectDuration = dynamicThuds.size * 65L
             state.beatUntil = now + effectDuration + 90L
             state.activeSustainBand = -1
             sustainActive.indices.filter { sustainActive[it] }.forEach { if (visualState[it] == 0) visualState[it] = 5 }
@@ -326,7 +326,7 @@ class BassCaptureService : Service() {
                 val composition = VibrationEffect.startComposition()
                 candidates.forEachIndexed { index, candidate ->
                     val scale = (candidate.second / 100f).coerceIn(0.08f, 1f)
-                    composition.addPrimitive(thud, scale, index * 48)
+                    composition.addPrimitive(thud, scale, index * 65)
                 }
                 return composition.compose()
             }
