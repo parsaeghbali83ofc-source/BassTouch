@@ -550,8 +550,8 @@ object MelodyEngine {
                 at - lastTransientAt >= 90L
             val highTransient = high >= highFloor && rising &&
                 at - lastTransientAt >= 90L
-            val midTexture = (highMid >= maxOf(14, bandPeaks[3] * 0.38) ||
-                lowMid >= maxOf(16, bandPeaks[2] * 0.42)) && rising &&
+            val midTexture = (highMid >= maxOf(14, (bandPeaks[3] * 0.38).toInt()) ||
+                lowMid >= maxOf(16, (bandPeaks[2] * 0.42).toInt())) && rising &&
                 energy >= energyFloor && at - lastTransientAt >= 110L
 
             if (bassHit || highTransient || midTexture) {
