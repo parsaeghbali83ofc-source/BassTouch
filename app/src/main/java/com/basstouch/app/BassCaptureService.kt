@@ -246,7 +246,7 @@ private object BassFft {
             val gained = base * BassSettings.gain(prefs, band.id) / 100.0 * globalGain
             val threshold = BassSettings.threshold(prefs, band.id).toDouble()
             val normalized = ((gained - threshold) / (100.0 - threshold).coerceAtLeast(1.0)).coerceIn(0.0, 1.0)
-            normalized.pow(BassSettings.curve(prefs, band.id).coerceIn(0.25f, 3f)).coerceIn(0.0, 1.0) * 100.0
+            normalized.pow(BassSettings.curve(prefs, band.id).coerceIn(0.25f, 3f).toDouble()).coerceIn(0.0, 1.0) * 100.0
         }.toDoubleArray()
     }
 }
