@@ -68,3 +68,8 @@ Smart Beat uses rolling per-band intervals and phase-based assistance; the accep
 - Smart adaptation of band range, gain, threshold, sensitivity, response curve, cooldown, beat intensity, sustain threshold/hold, beat style, and tail.
 - Independent high-frequency transient detector for synth and harsh/distorted attacks.
 - Short aggressive cross-rhythm distortion pattern; visualizer marks these events distinctly.
+
+
+## v1.1 Melody Studio rebuild
+
+This branch isolates a full Smart Melody Studio rebuild while preserving the existing capture, EQ, and Smart Beat paths. Smart Melody consumes the exact five EQ bands and stores session frames as structured JSON objects.
