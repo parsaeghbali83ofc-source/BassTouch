@@ -109,6 +109,10 @@ object MelodyEngine {
             lastPlaybackPosition = -1L
             cachedPatternId = ""
             cachedPatternEvents = emptyList()
+            liveEnergy = 0
+            liveBeatIntervalMs = 0L
+            lastLiveOnsetAt = 0L
+            liveOnsets.clear()
         }
         prefs.edit()
             .putString("melody_current_title", name.first)
@@ -139,12 +143,7 @@ object MelodyEngine {
 
         // Persist frequently enough that the studio's live counters do not lag.
         if (session.size % 4 == 0) persistSession(context)
-
-        val mode = prefs.getString("operation_mode", "smart_beat")
-        if (playHaptics && mode == "smart_melody" &&
-            prefs.getBoolean(BassCaptureService.KEY_HAPTIC, true) && vibrator != null) {
-            playSelectedAtPosition(context, key, relativePosition, vibrator)
-        }
+        // Playback is intentionally not called here. The independent scheduler owns output.
     }
 
     private fun updateLiveRhythm(energy: Int, delta: Int) {
@@ -250,9 +249,12 @@ object MelodyEngine {
             val pattern = patterns(context, playbackExpectedKey).firstOrNull { it.id == playbackPatternId }
                 ?: return
             cachedPatternId = pattern.id
-            cachedPatternEvents = pattern.events.sortedBy { it.at }
             cachedPatternCycleDuration = pattern.cycleDurationMs.takeIf { it > 0L }
                 ?: inferCycleDuration(pattern.events)
+            // Normalize legacy full-session event times into the new repeating phrase.
+            cachedPatternEvents = pattern.events
+                .map { it.copy(at = it.at % cachedPatternCycleDuration) }
+                .sortedBy { it.at }
             playbackLastEventAbsolute = -1L
         }
         if (cachedPatternEvents.isEmpty()) return
