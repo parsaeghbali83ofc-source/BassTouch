@@ -231,10 +231,11 @@ class BassCaptureService : Service() {
             // Sustain detector: threshold crossing must persist for the hold
             // duration; a lower release threshold prevents rapid on/off chatter.
             if (BassSettings.sustainEnabled(prefs, band.id)) {
-                val sustainThreshold = BassSettings.sustainThreshold(prefs, band.id).coerceIn(1, 100).toDouble()
+                val smartSustain = prefs.getBoolean("band_${band.id}_smart_accepted", false)
+                val sustainThreshold = BassSettings.sustainThreshold(prefs, band.id).coerceIn(1, 100).toDouble() * if (smartSustain) 0.88 else 1.0
                 if (level >= sustainThreshold) {
                     if (sustainSince[i] == 0L) sustainSince[i] = now
-                    if (now - sustainSince[i] >= BassSettings.sustainHold(prefs, band.id).coerceIn(80, 2000)) {
+                    if (now - sustainSince[i] >= (BassSettings.sustainHold(prefs, band.id).coerceIn(80, 2000) * if (smartSustain) 0.85 else 1.0).toLong()) {
                         sustainActive[i] = true
                     }
                 } else if (level < sustainThreshold * 0.78) {
@@ -297,7 +298,7 @@ class BassCaptureService : Service() {
                 val smartBoost = if (smartWindow) 1.25 else 1.0
                 val strength = (level * globalIntensity / 100.0 * bandIntensity / 100.0 * smartGain * smartBoost).toInt().coerceIn(0, 100)
                 if (strength > 0) {
-                    val style = BassSettings.beatStyle(prefs, band)
+                    val style = if (smartAccepted) "thud2" else BassSettings.beatStyle(prefs, band)
                     visualDuration[i] = when {
                         style == "thud2" -> 42L + BassSettings.thud2Sustain(prefs, band.id)
                         style == "primitive_${VibrationEffect.Composition.PRIMITIVE_THUD}" -> 65L
@@ -323,8 +324,11 @@ class BassCaptureService : Service() {
         // one short hit; intensity is preserved per band instead of ranking
         // the candidates down to a single winner.
         val dynamicThuds = beatCandidates.filter { (index, _) ->
-            val style = BassSettings.beatStyle(prefs, BassSettings.profiles[index])
-            style == "thud2" || style == "primitive_${VibrationEffect.Composition.PRIMITIVE_THUD}"
+            val id = BassSettings.profiles[index].id
+            prefs.getBoolean("band_${id}_smart_accepted", false) || run {
+                val style = BassSettings.beatStyle(prefs, BassSettings.profiles[index])
+                style == "thud2" || style == "primitive_${VibrationEffect.Composition.PRIMITIVE_THUD}"
+            }
         }.sortedBy { it.first }
 
         if (dynamicThuds.isNotEmpty()) {
@@ -338,8 +342,8 @@ class BassCaptureService : Service() {
                 try { v.vibrate(VibrationEffect.createOneShot(28L, (fallback.second * 2.55).toInt().coerceIn(1, 255))) } catch (_: Exception) {}
             }
             val tails = dynamicThuds.map { (index, _) ->
-                if (BassSettings.beatStyle(prefs, BassSettings.profiles[index]) == "thud2")
-                    BassSettings.thud2Sustain(prefs, BassSettings.profiles[index].id) else 0
+                if (prefs.getBoolean("band_${BassSettings.profiles[index].id}_smart_accepted", false) || BassSettings.beatStyle(prefs, BassSettings.profiles[index]) == "thud2")
+                    (BassSettings.thud2Sustain(prefs, BassSettings.profiles[index].id) * 1.15).toInt().coerceAtMost(300) else 0
             }
             val mergedDuration = 42L + (tails.maxOrNull() ?: 0).toLong()
             dynamicThuds.forEachIndexed { order, (index, _) ->
@@ -404,8 +408,10 @@ class BassCaptureService : Service() {
 
         if (state.activeSustainBand != sustained) {
             val band = BassSettings.profiles[sustained]
-            val bandIntensity = BassSettings.sustainIntensity(prefs, band.id).coerceIn(0, 150)
-            val strength = (levels[sustained] * globalIntensity / 100.0 * bandIntensity / 100.0)
+            val smartSustain = prefs.getBoolean("band_${band.id}_smart_accepted", false)
+            val bandIntensity = BassSettings.sustainIntensity(prefs, band.id).coerceIn(0, 150) * if (smartSustain) 1.15 else 1.0
+            val smartGain = prefs.getInt("band_${band.id}_smart_gain", 100).coerceIn(50, 200) / 100.0
+            val strength = (levels[sustained] * globalIntensity / 100.0 * bandIntensity / 100.0 * smartGain)
                 .toInt().coerceIn(0, 100)
             if (strength <= 0) {
                 if (state.activeSustainBand != -1) v.cancel()
