@@ -291,7 +291,7 @@ object MelodyEngine {
             getPlaybackVibrator(context).apply {
                 cancel()
                 vibrate(VibrationEffect.createOneShot(
-                    due.second.duration.toLong().coerceIn(10L, 220L), amplitude
+                    due.second.duration.toLong().coerceIn(10L, 320L), amplitude
                 ))
             }
             playbackLastEventAbsolute = due.first
@@ -386,7 +386,9 @@ object MelodyEngine {
         if (frames.size < 5) return 0
         val sourceEvents = extractEvents(frames)
         if (sourceEvents.isEmpty()) return 0
-        val (events, cycleDuration) = composeLoop(sourceEvents)
+        val (sparseEvents, cycleDuration) = composeLoop(sourceEvents, "sparse")
+        val (rhythmicEvents, _) = composeLoop(sourceEvents, "rhythmic", cycleDuration)
+        val (expressiveEvents, _) = composeLoop(sourceEvents, "expressive", cycleDuration)
 
         val library = readLibrary(context)
         val existing = library.optJSONArray(key) ?: JSONArray()
@@ -395,68 +397,185 @@ object MelodyEngine {
             val item = existing.optJSONObject(i) ?: continue
             if (item.optBoolean("approved") || item.optInt("generation", 1) > 1) retained.put(item)
         }
-        retained.put(patternJson("A", null, 1, events, cycleDuration))
-        retained.put(patternJson("B", null, 1, transform(events, 1.12, 0.92), cycleDuration))
-        retained.put(patternJson("C", null, 1, transform(events, 0.86, 1.08), cycleDuration))
+        retained.put(patternJson("A", null, 1, sparseEvents, cycleDuration))
+        retained.put(patternJson("B", null, 1, rhythmicEvents, cycleDuration))
+        retained.put(patternJson("C", null, 1, expressiveEvents, cycleDuration))
         library.put(key, retained)
         writeLibrary(context, library)
         return 3
     }
 
-    private fun composeLoop(source: List<MelodyEvent>): Pair<List<MelodyEvent>, Long> {
-        if (source.isEmpty()) return emptyList<MelodyEvent>() to 2000L
-        val intervals = source.sortedBy { it.at }.zipWithNext { a, b -> b.at - a.at }
-            .filter { it in 250L..1200L }.sorted()
+    /**
+     * Convert EQ frames into semantic haptic events.
+     * Sustained bass is represented as one longer event; transients in the upper bands
+     * remain short accents instead of every active FFT frame becoming a pulse.
+     */
+    private fun composeLoop(
+        source: List<MelodyEvent>,
+        style: String,
+        forcedCycleDuration: Long? = null
+    ): Pair<List<MelodyEvent>, Long> {
+        if (source.isEmpty()) return emptyList<MelodyEvent>() to (forcedCycleDuration ?: 2000L)
+        val strongBass = source.filter { it.kind == "bass" || it.kind == "bass_sustain" }
+            .sortedBy { it.at }
+        val intervals = strongBass.zipWithNext { a, b -> b.at - a.at }
+            .filter { it in 280L..1200L }.sorted()
         val beatMs = (if (intervals.isEmpty()) 500L else intervals[intervals.size / 2])
             .coerceIn(320L, 1000L)
-        val cycleDuration = beatMs * 4L
-        val step = (beatMs / 4L).coerceAtLeast(60L)
+        val cycleDuration = (forcedCycleDuration ?: beatMs * 4L).coerceIn(1280L, 4000L)
+        val step = (cycleDuration / 16L).coerceAtLeast(60L)
+
+        val selected = when (style) {
+            "sparse" -> source.filter { event ->
+                event.kind == "bass" || event.kind == "bass_sustain" ||
+                    (event.kind == "accent" && event.strength >= 58)
+            }
+            "rhythmic" -> source
+            else -> source.filter { event ->
+                event.kind == "bass_sustain" || event.kind == "bass" ||
+                    event.kind == "accent" || event.kind == "texture"
+            }
+        }
         val slots = Array(16) { mutableListOf<MelodyEvent>() }
-        source.forEach { event ->
+        selected.forEach { event ->
             val slot = (((event.at % cycleDuration).toDouble() / step).roundToInt()).coerceIn(0, 15)
             slots[slot].add(event)
         }
-        val loop = slots.mapIndexedNotNull { index, items ->
-            if (items.isEmpty()) null else {
-                val average = items.map { it.strength }.average()
-                val peak = items.maxOf { it.strength }
-                val strength = (average * 0.55 + peak * 0.45).toInt().coerceIn(8, 100)
-                val strongest = items.maxByOrNull { it.strength }!!
-                MelodyEvent(index * step, items.maxOf { it.duration }.coerceIn(18, 180), strength, strongest.kind)
+
+        val composed = slots.mapIndexedNotNull { index, items ->
+            if (items.isEmpty()) return@mapIndexedNotNull null
+            val strongest = items.maxByOrNull { it.strength }!!
+            val sustained = items.filter { it.kind == "bass_sustain" }.maxByOrNull { it.duration }
+            val duration = when {
+                sustained != null -> sustained.duration.coerceIn(90, 320)
+                style == "sparse" -> if (strongest.strength >= 72) 145 else 85
+                style == "rhythmic" -> strongest.duration.coerceIn(28, 180)
+                else -> when (strongest.kind) {
+                    "bass" -> 150
+                    "accent" -> 95
+                    "texture" -> 65
+                    else -> strongest.duration.coerceIn(35, 150)
+                }
+            }
+            val strength = when (style) {
+                "sparse" -> (strongest.strength * 1.12).toInt().coerceIn(18, 100)
+                "rhythmic" -> (items.map { it.strength }.average() * 0.62 +
+                    strongest.strength * 0.38).toInt().coerceIn(10, 100)
+                else -> (strongest.strength * if (sustained != null) 1.08 else 0.92)
+                    .toInt().coerceIn(12, 100)
+            }
+            MelodyEvent(index * step, duration, strength, sustained?.kind ?: strongest.kind)
+        }.toMutableList()
+
+        when (style) {
+            // A: preserve only strong anchors and leave large intentional gaps.
+            "sparse" -> {
+                val filtered = composed.filterIndexed { index, event ->
+                    val beatSlot = index % 4 == 0
+                    beatSlot || (event.kind == "bass_sustain" && event.strength >= 55) ||
+                        (event.strength >= 82 && index % 2 == 0)
+                }
+                return filtered to cycleDuration
+            }
+            // B: retain more subdivisions, but cap density and enforce breathing room.
+            "rhythmic" -> {
+                val spaced = mutableListOf<MelodyEvent>()
+                composed.sortedByDescending { it.strength }.forEach { candidate ->
+                    if (spaced.none { abs(it.at - candidate.at) < 75L }) spaced.add(candidate)
+                }
+                return spaced.sortedBy { it.at }.take(13) to cycleDuration
+            }
+            // C: let sustained tones and accents define the phrase; soft detail is secondary.
+            else -> {
+                return composed.filter { it.kind == "bass_sustain" || it.kind == "bass" ||
+                    it.strength >= 48 }.sortedBy { it.at }.take(11) to cycleDuration
             }
         }
-        return loop to cycleDuration
     }
 
     private fun extractEvents(frames: List<JSONObject>): List<MelodyEvent> {
         if (frames.isEmpty()) return emptyList()
-        val peak = frames.maxOfOrNull { it.optInt("e") } ?: 0
-        if (peak < 3) return emptyList()
-        val floor = maxOf(2, minOf(12, (peak * 0.16).toInt()))
+        val peakEnergy = frames.maxOfOrNull { it.optInt("e") } ?: 0
+        if (peakEnergy < 3) return emptyList()
+        val bandPeaks = IntArray(5) { band ->
+            frames.maxOfOrNull { it.optJSONArray("bands")?.optInt(band) ?: 0 } ?: 0
+        }
+        val energyFloor = maxOf(5, (peakEnergy * 0.18).toInt())
+        val bassFloor = maxOf(10, (bandPeaks[0] * 0.30).toInt())
+        val highFloor = maxOf(12, (bandPeaks[4] * 0.34).toInt())
         val events = mutableListOf<MelodyEvent>()
-        var lastAt = -1000L
-        var previous = 0
-        for (frame in frames) {
+        var lastTransientAt = -1000L
+        var sustainStart = -1L
+        var sustainPeak = 0
+        var sustainFrames = 0
+        var previousEnergy = 0
+
+        fun closeSustain(endAt: Long) {
+            if (sustainStart >= 0L && sustainFrames >= 3) {
+                val duration = (endAt - sustainStart).toInt().coerceIn(90, 320)
+                events.add(MelodyEvent(sustainStart, duration,
+                    sustainPeak.coerceIn(18, 100), "bass_sustain"))
+            }
+            sustainStart = -1L
+            sustainPeak = 0
+            sustainFrames = 0
+        }
+
+        frames.forEachIndexed { index, frame ->
+            val at = frame.optLong("t", index * 93L).coerceAtLeast(0L)
             val energy = frame.optInt("e").coerceIn(0, 100)
             val delta = frame.optInt("d")
-            val bass = frame.optInt("b")
-            val high = frame.optInt("h")
-            val at = frame.optLong("t", events.size * 93L).coerceAtLeast(0L)
-            if (energy < floor) { previous = energy; continue }
-            if (at - lastAt < 68L) { previous = energy; continue }
-            val kind = when {
-                delta >= 7 && energy >= peak * 0.35 -> "accent"
-                energy >= peak * 0.72 -> "long"
-                energy >= peak * 0.38 -> "staccato"
-                else -> "soft"
+            val bands = frame.optJSONArray("bands")
+            val sub = bands?.optInt(0) ?: frame.optInt("b")
+            val bass = bands?.optInt(1) ?: sub
+            val lowMid = bands?.optInt(2) ?: 0
+            val highMid = bands?.optInt(3) ?: 0
+            val high = bands?.optInt(4) ?: frame.optInt("h")
+            val bassLevel = maxOf(sub, bass)
+
+            val sustainedBass = bassLevel >= bassFloor && energy >= energyFloor &&
+                delta > -9
+            if (sustainedBass) {
+                if (sustainStart < 0L) sustainStart = at
+                sustainFrames++
+                sustainPeak = maxOf(sustainPeak, (bassLevel * 0.72 + energy * 0.28).toInt())
+            } else {
+                closeSustain(at)
             }
-            val duration = when (kind) { "long" -> 105; "accent" -> 68; "staccato" -> 42; else -> 24 }
-            val strength = (energy * 0.68 + bass * 0.20 + high * 0.12).toInt().coerceIn(10, 100)
-            events.add(MelodyEvent(at, duration, strength, kind))
-            lastAt = at
-            previous = energy
+
+            val rising = delta >= 5
+            val localPeak = energy >= previousEnergy + 2
+            val bassHit = bassLevel >= bassFloor && rising && localPeak &&
+                at - lastTransientAt >= 90L
+            val highTransient = high >= highFloor && rising &&
+                at - lastTransientAt >= 90L
+            val midTexture = (highMid >= maxOf(14, bandPeaks[3] * 0.38) ||
+                lowMid >= maxOf(16, bandPeaks[2] * 0.42)) && rising &&
+                energy >= energyFloor && at - lastTransientAt >= 110L
+
+            if (bassHit || highTransient || midTexture) {
+                val kind = when {
+                    bassHit -> "bass"
+                    highTransient -> "accent"
+                    else -> "texture"
+                }
+                val duration = when (kind) {
+                    "bass" -> 105
+                    "accent" -> 38
+                    else -> 58
+                }
+                val weighted = when (kind) {
+                    "bass" -> bassLevel * 0.68 + energy * 0.32
+                    "accent" -> high * 0.72 + energy * 0.28
+                    else -> (lowMid + highMid) * 0.42 + energy * 0.16
+                }
+                events.add(MelodyEvent(at, duration, weighted.toInt().coerceIn(12, 100), kind))
+                lastTransientAt = at
+            }
+            previousEnergy = energy
         }
-        return events.take(900)
+        closeSustain(frames.last().optLong("t", frames.size * 93L))
+        return events.sortedBy { it.at }.take(900)
     }
 
     private fun transform(source: List<MelodyEvent>, strengthFactor: Double, durationFactor: Double): List<MelodyEvent> =
