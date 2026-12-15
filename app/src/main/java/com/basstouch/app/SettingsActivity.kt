@@ -122,7 +122,7 @@ class SettingsActivity : Activity() {
             root.removeAllViews()
             buildSettings()
         }
-        addText("نسخه ۰.۲: تنظیم دستی پارامترها. Presetهای اختصاصی را می‌توان بعداً بر اساس خروجی JSON اضافه کرد.")
+        addText("نسخه ۰.۳: تشخیص ضرب مستقل در هر باند فرکانسی؛ شدت پیوسته صدا به‌تنهایی ویبره ایجاد نمی‌کند.")
     }
 
     private fun addBand(b: BandProfile) {
@@ -171,13 +171,15 @@ class SettingsActivity : Activity() {
 
         addSeekTo(card, "Gain", "ضریب تقویت این باند", "band_${b.id}_gain", 0, 300,
             BassSettings.gain(prefs, b.id), "%")
-        addSeekTo(card, "Threshold", "حداقل سطح لازم برای پاسخ", "band_${b.id}_threshold", 0, 90,
+        addSeekTo(card, "Threshold", "حداقل سطح انرژی لازم برای تشخیص ضرب", "band_${b.id}_threshold", 0, 90,
             BassSettings.threshold(prefs, b.id), "%")
+        addSeekTo(card, "Beat sensitivity", "حداقل جهش انرژی نسبت به زمینه؛ کمتر = حساس‌تر", "band_${b.id}_beat_sensitivity", 1, 40,
+            BassSettings.beatSensitivity(prefs, b.id), "%")
         addSeekTo(card, "Response curve", "توان منحنی؛ 100 یعنی خطی", "band_${b.id}_curve", 25, 300,
             (BassSettings.curve(prefs, b.id) * 100).toInt(), "%")
         addSeekTo(card, "مدت پالس", "طول هر پاسخ لمسی", "band_${b.id}_duration", 10, 250,
             BassSettings.duration(prefs, b.id), "ms")
-        addSeekTo(card, "فاصله پالس", "حداقل فاصله بین دو ویبره", "band_${b.id}_cooldown", 40, 600,
+        addSeekTo(card, "حداقل فاصله ضرب", "برای جلوگیری از تریگرهای خیلی نزدیک؛ ریتم را تعیین نمی‌کند", "band_${b.id}_cooldown", 60, 800,
             BassSettings.cooldown(prefs, b.id), "ms")
 
         addInlineText(card, "الگوی ویبره")
@@ -350,6 +352,7 @@ class SettingsActivity : Activity() {
                 put("id", b.id); put("enabled", BassSettings.enabled(prefs, b.id))
                 put("low_hz", BassSettings.low(prefs, b)); put("high_hz", BassSettings.high(prefs, b))
                 put("gain", BassSettings.gain(prefs, b.id)); put("threshold", BassSettings.threshold(prefs, b.id))
+                put("beat_sensitivity", BassSettings.beatSensitivity(prefs, b.id))
                 put("curve", BassSettings.curve(prefs, b.id)); put("style", BassSettings.style(prefs, b))
                 put("duration_ms", BassSettings.duration(prefs, b.id)); put("cooldown_ms", BassSettings.cooldown(prefs, b.id))
             })
