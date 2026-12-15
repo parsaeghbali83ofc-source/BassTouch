@@ -16,6 +16,15 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class MelodyEvent(val at: Long, val duration: Int, val strength: Int, val kind: String)
+data class SelfHealingReport(
+    val accuracyPercent: Int?,
+    val samples: Int,
+    val matched: Int,
+    val corrections: Int,
+    val correctionTotalMs: Long,
+    val maxAdjustmentMs: Long
+)
+
 data class MelodyPattern(
     val id: String,
     val name: String,
@@ -33,6 +42,10 @@ data class MelodyPattern(
  * The reader also accepts the old string-wrapped format so existing local sessions survive.
  */
 object MelodyEngine {
+    const val ACTION_MELODY_HAPTIC = "com.basstouch.app.ACTION_MELODY_HAPTIC"
+    const val EXTRA_MELODY_KIND = "extra_melody_kind"
+    const val EXTRA_MELODY_DURATION = "extra_melody_duration"
+    const val EXTRA_MELODY_STRENGTH = "extra_melody_strength"
     private const val STORE = "basstouch_melody_library"
     private const val LEARNING = "basstouch_learning_data"
     private var activeKey = ""
@@ -54,6 +67,9 @@ object MelodyEngine {
     private val secondaryTimingAdjustments = mutableMapOf<Long, Long>()
     private var selfHealingObserved = 0
     private var selfHealingMatched = 0
+    private var selfHealingCorrections = 0
+    private var selfHealingCorrectionTotalMs = 0L
+    private var selfHealingMaxAdjustmentMs = 0L
 
     // Playback has its own clock and thread; it never depends on receiving the next FFT frame.
     private var playbackThread: HandlerThread? = null
@@ -209,7 +225,6 @@ object MelodyEngine {
         val cycleIndex = ((observedAt - playbackAnchorPosition).coerceAtLeast(0L) / effectiveCycle)
         var nearest: MelodyEvent? = null
         var nearestError = Long.MAX_VALUE
-        var nearestOccurrence = -1L
         for (cycle in (cycleIndex - 1L).coerceAtLeast(0L)..(cycleIndex + 1L)) {
             for (event in cachedPatternEvents) {
                 val occurrence = playbackAnchorPosition + cycle * effectiveCycle +
@@ -218,7 +233,6 @@ object MelodyEngine {
                 if (abs(error) < abs(nearestError)) {
                     nearest = event
                     nearestError = error
-                    nearestOccurrence = occurrence
                 }
             }
         }
@@ -228,17 +242,61 @@ object MelodyEngine {
             if (nearest.kind == "accent" || nearest.kind == "texture") {
                 val current = secondaryTimingAdjustments[nearest.at] ?: 0L
                 val correction = (nearestError * 0.08).toLong()
-                secondaryTimingAdjustments[nearest.at] = (current + correction).coerceIn(-90L, 90L)
+                val updated = (current + correction).coerceIn(-90L, 90L)
+                if (updated != current) {
+                    secondaryTimingAdjustments[nearest.at] = updated
+                    selfHealingCorrections++
+                    selfHealingCorrectionTotalMs += abs(updated - current)
+                    selfHealingMaxAdjustmentMs = maxOf(selfHealingMaxAdjustmentMs, abs(updated))
+                    saveSelfHealingReport(context, playbackPatternId)
+                }
             }
         }
+        if (selfHealingObserved % 3 == 0) saveSelfHealingReport(context, playbackPatternId)
+    }
+
+    fun selfHealingReport(context: Context, patternId: String): SelfHealingReport {
+        if (patternId.isBlank()) return SelfHealingReport(null, 0, 0, 0, 0L, 0L)
+        if (patternId == playbackPatternId) return buildSelfHealingReport()
+        val raw = BassSettings.prefs(context).getString("melody_self_healing_report_$patternId", null)
+            ?: return SelfHealingReport(null, 0, 0, 0, 0L, 0L)
+        return try {
+            val json = JSONObject(raw)
+            val samples = json.optInt("samples", 0)
+            val matched = json.optInt("matched", 0)
+            SelfHealingReport(
+                if (samples > 0) (matched * 100.0 / samples).toInt() else null,
+                samples, matched, json.optInt("corrections", 0),
+                json.optLong("correctionTotalMs", 0L), json.optLong("maxAdjustmentMs", 0L)
+            )
+        } catch (_: Exception) { SelfHealingReport(null, 0, 0, 0, 0L, 0L) }
+    }
+
+    private fun buildSelfHealingReport() = SelfHealingReport(
+        if (selfHealingObserved > 0) (selfHealingMatched * 100.0 / selfHealingObserved).toInt() else null,
+        selfHealingObserved, selfHealingMatched, selfHealingCorrections,
+        selfHealingCorrectionTotalMs, selfHealingMaxAdjustmentMs
+    )
+
+    private fun saveSelfHealingReport(context: Context, patternId: String) {
+        if (patternId.isBlank()) return
+        val report = buildSelfHealingReport()
+        val json = JSONObject()
+            .put("samples", report.samples)
+            .put("matched", report.matched)
+            .put("corrections", report.corrections)
+            .put("correctionTotalMs", report.correctionTotalMs)
+            .put("maxAdjustmentMs", report.maxAdjustmentMs)
+        BassSettings.prefs(context).edit()
+            .putString("melody_self_healing_report_$patternId", json.toString()).apply()
     }
 
     fun selfHealingStatus(context: Context): String {
         if (!BassSettings.prefs(context).getBoolean("melody_self_healing_enabled", true))
             return "خودترمیمی خاموش"
-        if (selfHealingObserved < 3) return "خودترمیمی: در حال جمع‌آوری نمونه"
-        val accuracy = (selfHealingMatched * 100.0 / selfHealingObserved).toInt()
-        return "هم‌زمانی تشخیص‌ها: $accuracy% • نمونه: $selfHealingObserved"
+        val report = buildSelfHealingReport()
+        if (report.samples < 3) return "خودترمیمی: در حال جمع‌آوری نمونه"
+        return "هم‌زمانی تشخیص‌ها: ${report.accuracyPercent}% • نمونه: ${report.samples}"
     }
 
     private fun startPlaybackScheduler(context: Context, key: String, id: String) {
@@ -332,8 +390,12 @@ object MelodyEngine {
                 .map { it.copy(at = it.at % cachedPatternCycleDuration) }
                 .sortedBy { it.at }
             secondaryTimingAdjustments.clear()
-            selfHealingObserved = 0
-            selfHealingMatched = 0
+            val savedReport = selfHealingReport(context, playbackPatternId)
+            selfHealingObserved = savedReport.samples
+            selfHealingMatched = savedReport.matched
+            selfHealingCorrections = savedReport.corrections
+            selfHealingCorrectionTotalMs = savedReport.correctionTotalMs
+            selfHealingMaxAdjustmentMs = savedReport.maxAdjustmentMs
             processedOnsetSequence = liveOnsetSequence
             playbackLastEventAbsolute = -1L
         }
@@ -376,6 +438,12 @@ object MelodyEngine {
                     due.second.duration.toLong().coerceIn(10L, 320L), amplitude
                 ))
             }
+            context.sendBroadcast(android.content.Intent(ACTION_MELODY_HAPTIC).apply {
+                setPackage(context.packageName)
+                putExtra(EXTRA_MELODY_KIND, due.second.kind)
+                putExtra(EXTRA_MELODY_DURATION, due.second.duration.toLong().coerceIn(10L, 320L))
+                putExtra(EXTRA_MELODY_STRENGTH, due.second.strength)
+            })
             playbackLastEventAbsolute = due.first
         } catch (_: Exception) {
             playbackLastEventAbsolute = due.first
