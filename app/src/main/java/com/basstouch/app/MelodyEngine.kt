@@ -361,11 +361,21 @@ object MelodyEngine {
         currentFrames(context).count { it.optInt("e") >= 3 }
     }
 
+    fun channelMask(context: Context): Int =
+        BassSettings.prefs(context).getInt("melody_eq_channel_mask", 31).coerceIn(0, 31)
+
+    fun setChannelMask(context: Context, mask: Int) {
+        BassSettings.prefs(context).edit().putInt("melody_eq_channel_mask", mask and 31).apply()
+    }
+
     fun latestBandSummary(context: Context): String = synchronized(this) {
         val last = currentFrames(context).lastOrNull() ?: return@synchronized "EQ: —"
         val bands = last.optJSONArray("bands") ?: return@synchronized "EQ: داده باند موجود نیست"
         val names = listOf("Sub", "Bass", "Low-mid", "High-mid", "High")
-        names.mapIndexed { i, name -> "$name ${bands.optInt(i)}" }.joinToString(" • ")
+        val mask = channelMask(context)
+        names.mapIndexedNotNull { i, name ->
+            if ((mask and (1 shl i)) != 0) "$name ${bands.optInt(i)}" else null
+        }.joinToString(" • ").ifBlank { "هیچ کانال صوتی برای اسمارت فعال نیست" }
     }
 
     fun generationDiagnostics(context: Context): String = synchronized(this) {
@@ -374,7 +384,7 @@ object MelodyEngine {
         val active = frames.count { it.optInt("e") >= 3 }
         val bass = frames.maxOfOrNull { it.optInt("b") } ?: 0
         val high = frames.maxOfOrNull { it.optInt("h") } ?: 0
-        val events = extractEvents(frames)
+        val events = extractEvents(frames, BooleanArray(5) { (channelMask(context) and (1 shl it)) != 0 })
         "فریم: ${frames.size} • انرژی اوج: $peak • فریم فعال: $active • بیس/زیر: $bass/$high • رویداد: ${events.size}"
     }
 
@@ -384,7 +394,7 @@ object MelodyEngine {
         if (key.isBlank()) return 0
         val frames = currentFrames(context)
         if (frames.size < 5) return 0
-        val sourceEvents = extractEvents(frames)
+        val sourceEvents = extractEvents(frames, BooleanArray(5) { (channelMask(context) and (1 shl it)) != 0 })
         if (sourceEvents.isEmpty()) return 0
         val (sparseEvents, cycleDuration) = composeLoop(sourceEvents, "sparse")
         val (rhythmicEvents, _) = composeLoop(sourceEvents, "rhythmic", cycleDuration)
@@ -494,15 +504,25 @@ object MelodyEngine {
         }
     }
 
-    private fun extractEvents(frames: List<JSONObject>): List<MelodyEvent> {
-        if (frames.isEmpty()) return emptyList()
-        val peakEnergy = frames.maxOfOrNull { it.optInt("e") } ?: 0
+    private fun extractEvents(frames: List<JSONObject>, enabled: BooleanArray): List<MelodyEvent> {
+        if (frames.isEmpty() || enabled.size < 5 || enabled.none { it }) return emptyList()
+        val weights = doubleArrayOf(1.35, 1.15, 1.0, 0.8, 0.65)
+        val selectedWeight = weights.indices.filter { enabled[it] }.sumOf { weights[it] }
+        val values = frames.map { frame ->
+            val bands = frame.optJSONArray("bands")
+            IntArray(5) { i -> if (enabled[i]) bands?.optInt(i) ?: 0 else 0 }
+        }
+        val energies = values.map { bands ->
+            (weights.indices.filter { enabled[it] }.sumOf { bands[it] * weights[it] } /
+                selectedWeight).toInt().coerceIn(0, 100)
+        }
+        val peakEnergy = energies.maxOrNull() ?: 0
         if (peakEnergy < 3) return emptyList()
         val bandPeaks = IntArray(5) { band ->
-            frames.maxOfOrNull { it.optJSONArray("bands")?.optInt(band) ?: 0 } ?: 0
+            if (enabled[band]) values.maxOfOrNull { it[band] } ?: 0 else 0
         }
         val energyFloor = maxOf(5, (peakEnergy * 0.18).toInt())
-        val bassFloor = maxOf(10, (bandPeaks[0] * 0.30).toInt())
+        val bassFloor = maxOf(10, (maxOf(bandPeaks[0], bandPeaks[1]) * 0.30).toInt())
         val highFloor = maxOf(12, (bandPeaks[4] * 0.34).toInt())
         val events = mutableListOf<MelodyEvent>()
         var lastTransientAt = -1000L
@@ -524,18 +544,21 @@ object MelodyEngine {
 
         frames.forEachIndexed { index, frame ->
             val at = frame.optLong("t", index * 93L).coerceAtLeast(0L)
-            val energy = frame.optInt("e").coerceIn(0, 100)
-            val delta = frame.optInt("d")
-            val bands = frame.optJSONArray("bands")
-            val sub = bands?.optInt(0) ?: frame.optInt("b")
-            val bass = bands?.optInt(1) ?: sub
-            val lowMid = bands?.optInt(2) ?: 0
-            val highMid = bands?.optInt(3) ?: 0
-            val high = bands?.optInt(4) ?: frame.optInt("h")
+            val energy = energies[index]
+            val delta = energy - previousEnergy
+            val bands = values[index]
+            val sub = bands[0]
+            val bass = bands[1]
+            val lowMid = bands[2]
+            val highMid = bands[3]
+            val high = bands[4]
             val bassLevel = maxOf(sub, bass)
+            val hasBass = enabled[0] || enabled[1]
+            val hasHigh = enabled[4]
+            val hasMid = enabled[2] || enabled[3]
 
-            val sustainedBass = bassLevel >= bassFloor && energy >= energyFloor &&
-                delta > -9
+            val sustainedBass = hasBass && bassLevel >= bassFloor &&
+                energy >= energyFloor && delta > -9
             if (sustainedBass) {
                 if (sustainStart < 0L) sustainStart = at
                 sustainFrames++
@@ -546,13 +569,14 @@ object MelodyEngine {
 
             val rising = delta >= 5
             val localPeak = energy >= previousEnergy + 2
-            val bassHit = bassLevel >= bassFloor && rising && localPeak &&
+            val bassHit = hasBass && bassLevel >= bassFloor && rising && localPeak &&
                 at - lastTransientAt >= 90L
-            val highTransient = high >= highFloor && rising &&
+            val highTransient = hasHigh && high >= highFloor && rising &&
                 at - lastTransientAt >= 90L
-            val midTexture = (highMid >= maxOf(14, (bandPeaks[3] * 0.38).toInt()) ||
-                lowMid >= maxOf(16, (bandPeaks[2] * 0.42).toInt())) && rising &&
-                energy >= energyFloor && at - lastTransientAt >= 110L
+            val midTexture = hasMid &&
+                (highMid >= maxOf(14, (bandPeaks[3] * 0.38).toInt()) ||
+                    lowMid >= maxOf(16, (bandPeaks[2] * 0.42).toInt())) &&
+                rising && energy >= energyFloor && at - lastTransientAt >= 110L
 
             if (bassHit || highTransient || midTexture) {
                 val kind = when {
