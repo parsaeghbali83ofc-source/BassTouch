@@ -1,6 +1,9 @@
 package com.basstouch.app
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -32,6 +35,16 @@ class SettingsActivity : Activity() {
     private val white = Color.WHITE
     private val muted = Color.LTGRAY
     private lateinit var root: LinearLayout
+    private val liveMeters = mutableMapOf<String, TextView>()
+    private var meterReceiverRegistered = false
+    private val meterReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val values = intent?.getIntArrayExtra(BassCaptureService.EXTRA_BANDS) ?: return
+            BassSettings.profiles.forEachIndexed { index, band ->
+                liveMeters[band.id]?.text = "سطح زنده: ${values.getOrNull(index) ?: 0}%"
+            }
+        }
+    }
     private val prefs by lazy { BassSettings.prefs(this) }
     private val vibrator: Vibrator by lazy {
         if (Build.VERSION.SDK_INT >= 31) {
@@ -56,6 +69,27 @@ class SettingsActivity : Activity() {
         buildSettings()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (!meterReceiverRegistered) {
+            val filter = IntentFilter(BassCaptureService.ACTION_LEVEL)
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(meterReceiver, filter, RECEIVER_NOT_EXPORTED)
+            else {
+                @Suppress("DEPRECATION")
+                registerReceiver(meterReceiver, filter)
+            }
+            meterReceiverRegistered = true
+        }
+    }
+
+    override fun onPause() {
+        if (meterReceiverRegistered) {
+            unregisterReceiver(meterReceiver)
+            meterReceiverRegistered = false
+        }
+        super.onPause()
+    }
+
     private fun buildSettings() {
         addTitle("تنظیمات پیشرفته")
         addText("تغییرات بلافاصله ذخیره می‌شوند و برای اجرای بعدی هم باقی می‌مانند.")
@@ -63,6 +97,9 @@ class SettingsActivity : Activity() {
         section("۱. ورودی صدا")
         addSwitch("دریافت صدای Media", prefs.getBoolean("capture_media", true), "capture_media")
         addSwitch("دریافت صدای Game", prefs.getBoolean("capture_game", true), "capture_game")
+        addSwitch("فعال بودن موتور ویبره", prefs.getBoolean(BassCaptureService.KEY_HAPTIC, true), BassCaptureService.KEY_HAPTIC)
+        addSeek("شدت کلی ویبره", "ضریب نهایی شدت خروجی", BassCaptureService.KEY_INTENSITY, 0, 100,
+            prefs.getInt(BassCaptureService.KEY_INTENSITY, 65), "%")
         addSpinner("اندازه پنجره تحلیل FFT", listOf("2048", "4096", "8192"),
             prefs.getInt("fft_size", 4096).toString(), "fft_size")
         addSeek("هموارسازی زمانی", "درصد ماندگاری فریم قبلی", "smoothing", 0, 95,
@@ -104,6 +141,14 @@ class SettingsActivity : Activity() {
             }
         }
         card.addView(enabled)
+        val live = TextView(this).apply {
+            text = "سطح زنده: --%"
+            textSize = 12f
+            setTextColor(accent)
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        liveMeters[b.id] = live
+        card.addView(live)
         addInlineText(card, "محدوده فرکانس (Hz)")
         val range = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val low = numberInput(BassSettings.low(prefs, b).toString())
