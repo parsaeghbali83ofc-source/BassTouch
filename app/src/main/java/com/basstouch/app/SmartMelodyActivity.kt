@@ -390,7 +390,7 @@ class SmartMelodyActivity : Activity() {
         val accuracy = report.accuracyPercent?.let { "$it%" } ?: "هنوز داده کافی نیست"
         val correctionText = if (report.corrections == 0) "هنوز اصلاحی ثبت نشده" else
             "${report.corrections} اصلاح • مجموع جابه‌جایی ${report.correctionTotalMs}ms • بیشینه ${report.maxAdjustmentMs}ms"
-        return "دقت هم‌زمانی: $accuracy  •  نمونه: ${report.samples}\n$correctionText"
+        return "دقت تقریبی هم‌زمانی: $accuracy  •  نمونه: ${report.samples}\n$correctionText"
     }
 
     private fun rounded(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
