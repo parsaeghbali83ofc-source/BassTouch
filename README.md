@@ -1,48 +1,27 @@
-# BassTouch v0.1
+# BassTouch v0.2
 
-A minimal Android prototype that captures eligible audio playback from other apps, estimates energy in the 20–80 Hz band, and maps that level to phone vibration.
+Android audio-to-haptics prototype with manually configurable frequency bands and vibration behavior.
 
-## Requirements
+## v0.2 manual controls
 
-- Android 10 (API 29) or newer
-- A playback app that allows Audio Playback Capture
-- User approval for the Android screen/audio capture prompt
-- `RECORD_AUDIO` runtime permission
+- Select Media and Game audio playback usages independently.
+- Choose FFT window size (2048, 4096, 8192).
+- Tune temporal smoothing and global gain.
+- Configure five independent frequency bands: Sub-bass, Bass, Low-mid, Mid, High.
+- Edit each band's frequency range, enable state, gain, threshold, response curve, pulse duration, cooldown, and haptic style.
+- The app detects supported vibration primitives on the current device and only offers the available ones.
+- See live per-band levels while audio capture is running.
+- Copy current settings as JSON so they can be shared and turned into named presets in a later version.
+- Settings persist locally between app launches.
 
-## Build in the cloud
+## Build
 
-This repository includes `.github/workflows/android.yml`.
+Push to `main` or `v0.2-manual-controls`. GitHub Actions builds a debug APK and uploads the `BassTouch-debug-apk` artifact.
 
-1. Create a new empty GitHub repository named `BassTouch`.
-2. Upload the contents of this folder to the repository root (not the enclosing folder).
-3. Push/commit to the `main` branch.
-4. Open the repository's **Actions** tab.
-5. Open **Build BassTouch APK** and wait for the run to finish.
-6. Download the `BassTouch-debug-apk` artifact.
-7. Extract the ZIP and install `app-debug.apk` on the Android phone.
+## Capture limitations
 
-The workflow builds a debug APK. It is suitable for testing, not Play Store distribution.
+Android Audio Playback Capture requires user approval and only captures eligible audio from apps that allow playback capture. DRM/protected content and apps that opt out may not be captured. Selected Media/Game usages do not guarantee compatibility with every player.
 
-## How to use
+## Haptics
 
-1. Install and open BassTouch.
-2. Grant the audio permission.
-3. Tap **شروع دریافت صدای موسیقی**.
-4. Approve Android's system capture prompt.
-5. Start music in a compatible playback app.
-6. Adjust haptic intensity and toggle vibration.
-
-## Important capture limitations
-
-Android Audio Playback Capture is not a universal system loopback. The source app must permit capture, and protected/DRM audio or apps that opt out may not be captured. The API captures supported media/game usage; it does not guarantee Spotify, YouTube Music, or every other app will expose audio on every device/OS build.
-
-The app asks for the system MediaProjection consent each time a capture session starts. Android may show a prominent system capture indicator.
-
-## Prototype notes
-
-- FFT size: 4096 samples at 44.1 kHz.
-- Frequency bins are selected to approximate 20–80 Hz.
-- Level mapping is a simple fixed dB mapping and may need calibration on the target device.
-- Haptics are short pulses with an 85 ms minimum interval, not a continuous tactile waveform.
-- Background capture is kept alive by a foreground service while the MediaProjection session is active.
-- This is an unsigned debug build. A release build needs a signing key and additional device testing.
+The app offers generic one-shot and waveform patterns, plus device-supported vibration primitives (for example Click, Thud, Tick, Quick Rise, Slow Rise, Spin). Actual hardware feel varies by device. This is a debug build for testing, not a Play Store release.
