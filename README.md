@@ -27,10 +27,10 @@ Android Audio Playback Capture requires user approval and only captures eligible
 The app offers generic one-shot and waveform patterns, plus device-supported vibration primitives (for example Click, Thud, Tick, Quick Rise, Slow Rise, Spin). Actual hardware feel varies by device. This is a debug build for testing, not a Play Store release.
 
 
-## Version 0.4
-- Independent Beat and Sustain responses for each frequency band.
-- Beat patterns: soft tap, single hit, thud, double tap, triple tap, heartbeat, rising pulse, and supported device primitives.
-- Sustain patterns: steady vibration, soft pulse, and slow pulse.
-- Separate intensity, pattern, threshold, and hold-time controls for both response modes.
-- Global intensity boost up to 150%; output is still limited by the actuator and Android's 255 amplitude ceiling.
+## Version 0.5
+- Keeps the Beat pattern choices from v0.3: One-shot, Waveform, and device-supported Click, Thud, Tick, Quick rise, Slow rise, and Spin primitives.
+- Adds only one custom Beat pattern: Triple.
+- Keeps the existing Sustain patterns: Steady, Soft Pulse, and Slow Pulse; adds a smooth repeating Sine Wave.
+- Beat and Sustain retain separate intensity and response controls per frequency band.
+- Global intensity boost remains adjustable up to 150%; output is still limited by the actuator and Android's 255 amplitude ceiling.
 - On a single-actuator device, beat events temporarily take priority over sustained vibration.
