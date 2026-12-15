@@ -51,14 +51,15 @@ object MelodyEngine {
             metadata?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
     } catch (_: Exception) { "" to "" }
 
-    fun currentPlaybackPosition(context: Context): Long = try {
-        val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
-        val state = manager.getActiveSessions(ComponentName(context, MediaAccessService::class.java))
-            .firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING }?.playbackState
-            ?: return -1L
-        if (state.position < 0L) -1L else
-            state.position + (SystemClock.elapsedRealtime() - state.lastPositionUpdateTime).coerceAtLeast(0L)
-    } catch (_: Exception) { -1L }
+    fun currentPlaybackPosition(context: Context): Long {
+        return try {
+            val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+            val state = manager.getActiveSessions(ComponentName(context, MediaAccessService::class.java))
+                .firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING }?.playbackState
+            if (state == null || state.position < 0L) -1L else
+                state.position + (SystemClock.elapsedRealtime() - state.lastPositionUpdateTime).coerceAtLeast(0L)
+        } catch (_: Exception) { -1L }
+    }
 
     private fun identity(context: Context): Pair<String, String> {
         val prefs = BassSettings.prefs(context)
