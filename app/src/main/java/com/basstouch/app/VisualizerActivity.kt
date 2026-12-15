@@ -28,6 +28,7 @@ class VisualizerActivity : Activity() {
     private val muted = Color.rgb(155, 163, 178)
     private val green = Color.rgb(53, 212, 154)
     private val silent = Color.rgb(115, 124, 140)
+    private val mergedColor = Color.rgb(245, 184, 75)
     private val graphs = mutableMapOf<String, BandGraphView>()
     private lateinit var overall: TextView
     private lateinit var output: TextView
@@ -51,7 +52,7 @@ class VisualizerActivity : Activity() {
                     durations.getOrNull(index) ?: 0L,
                     frameMs
                 )
-                if (state == 1 || state == 2 || state == 4) played++
+                if (state == 1 || state == 2 || state == 4 || state == 6) played++
                 if (state == 3 || state == 5) mutedCount++
             }
             output.text = when {
@@ -156,7 +157,7 @@ class VisualizerActivity : Activity() {
                 Color.rgb(64, 210, 170), Color.rgb(90, 174, 245),
                 Color.rgb(190, 145, 255), Color.rgb(245, 184, 75),
                 Color.rgb(245, 115, 145)
-            )[index], green, silent)
+            )[index], green, silent, mergedColor)
             graphs[band.id] = graph
             card.addView(graph, LinearLayout.LayoutParams(-1, dp(94)))
 
@@ -217,7 +218,7 @@ class VisualizerActivity : Activity() {
         }
 
         root.addView(TextView(this).apply {
-            text = "GREEN = PLAYED     GREY = DETECTED / SILENCED\nEach bar uses the same shape; its length represents vibration duration."
+            text = "GREEN = PLAYED   AMBER = MERGED   GREY = DETECTED / SILENCED\nEach bar uses the same shape; its length represents vibration duration."
             textSize = 10f
             setTextColor(muted)
             setPadding(dp(2), dp(6), dp(2), 0)
@@ -263,12 +264,14 @@ private class BandGraphView(
     context: Context,
     private val traceColor: Int,
     private val playedColor: Int,
-    private val silentColor: Int
+    private val silentColor: Int,
+    private val mergedColor: Int
 ) : View(context) {
     private data class HapticMark(
         var ageFrames: Int,
         var durationMs: Long,
         val played: Boolean,
+        val merged: Boolean = false,
         var ongoing: Boolean = false
     )
 
@@ -294,6 +297,7 @@ private class BandGraphView(
     }
     private val playedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = playedColor; style = Paint.Style.FILL }
     private val silentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = silentColor; style = Paint.Style.FILL }
+    private val mergedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = mergedColor; style = Paint.Style.FILL }
 
     fun push(level: Int, state: Int, durationMs: Long, frameMs: Long) {
         lastFrameMs = frameMs.coerceAtLeast(1L)
@@ -303,11 +307,11 @@ private class BandGraphView(
         marks.removeAll { !it.ongoing && it.ageFrames > values.size }
 
         when (state) {
-            1, 2, 3 -> {
+            1, 2, 3, 6 -> {
                 activeContinuous?.ongoing = false
                 activeContinuous = null
-                val isPlayed = state == 1 || state == 2
-                marks.add(HapticMark(0, durationMs.coerceAtLeast(frameMs), isPlayed))
+                val isPlayed = state == 1 || state == 2 || state == 6
+                marks.add(HapticMark(0, durationMs.coerceAtLeast(frameMs), isPlayed, state == 6))
             }
             4, 5 -> {
                 val isPlayed = state == 4
@@ -359,7 +363,7 @@ private class BandGraphView(
             val xRight = if (mark.ongoing) right else right - mark.ageFrames * step
             val barWidth = (mark.durationMs.toFloat() / lastFrameMs.toFloat() * step).coerceAtLeast(dp(3).toFloat())
             val xLeft = (xRight - barWidth).coerceAtLeast(left)
-            val paint = if (mark.played) playedPaint else silentPaint
+            val paint = when { mark.merged -> mergedPaint; mark.played -> playedPaint; else -> silentPaint }
             canvas.drawRoundRect(xLeft, laneTop, xRight.coerceAtLeast(xLeft + dp(2)), laneBottom, dp(3).toFloat(), dp(3).toFloat(), paint)
         }
     }
