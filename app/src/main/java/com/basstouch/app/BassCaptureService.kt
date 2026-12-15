@@ -317,15 +317,16 @@ class BassCaptureService : Service() {
                 if (BassSettings.beatStyle(prefs, BassSettings.profiles[index]) == "thud2")
                     BassSettings.thud2Sustain(prefs, BassSettings.profiles[index].id) else 0
             }
+            val mergedDuration = 42L + (tails.maxOrNull() ?: 0).toLong()
             dynamicThuds.forEachIndexed { order, (index, _) ->
                 if (dynamicPlayed || order == 0) {
                     visualState[index] = if (dynamicThuds.size > 1) 6 else 1
-                    visualDuration[index] = 42L + tails[order]
+                    visualDuration[index] = mergedDuration
                 } else {
                     visualState[index] = 3
                 }
             }
-            val effectDuration = 42L + (tails.maxOrNull() ?: 0).toLong()
+            val effectDuration = mergedDuration
             state.beatUntil = now + effectDuration + 90L
             state.activeSustainBand = -1
             sustainActive.indices.filter { sustainActive[it] }.forEach { if (visualState[it] == 0) visualState[it] = 5 }
@@ -410,7 +411,7 @@ class BassCaptureService : Service() {
         // A single actuator cannot represent several bands independently.
         // Merge simultaneous candidates into one short tactile event so no
         // delayed sub-hits can remain queued after the music has moved on.
-        val peak = candidates.maxOfOrNull { it.second } ?: 1
+        val peak = kotlin.math.sqrt(candidates.sumOf { it.second.toDouble() * it.second }).toInt().coerceIn(1, 100)
         val tail = candidates.maxOfOrNull { (index, _) ->
             val band = BassSettings.profiles[index]
             if (BassSettings.beatStyle(prefs, band) == "thud2") BassSettings.thud2Sustain(prefs, band.id) else 0
