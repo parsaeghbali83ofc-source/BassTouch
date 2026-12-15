@@ -106,7 +106,8 @@ object MelodyEngine {
         frameCounter++
         if (frameCounter % 8 == 0) persistSession(context)
 
-        if (playHaptics && prefs.getBoolean(BassCaptureService.KEY_HAPTIC, true) && vibrator != null) {
+        if (playHaptics && prefs.getString("operation_mode", "smart_beat") != "smart_melody" &&
+            prefs.getBoolean(BassCaptureService.KEY_HAPTIC, true) && vibrator != null) {
             val activeId = prefs.getString("active_pattern_$key", "").orEmpty()
             val playbackPosition = currentPlaybackPosition(context)
             if (activeId.isNotBlank() && playbackPosition >= 0L) {
@@ -170,6 +171,19 @@ object MelodyEngine {
         return try { JSONArray(raw).length() } catch (_: Exception) { 0 }
     }
 
+    fun analysisActiveFrameCount(context: Context): Int {
+        val prefs = BassSettings.prefs(context)
+        val key = prefs.getString("melody_current_key", "").orEmpty()
+        val raw = prefs.getString("session_$key", "[]") ?: "[]"
+        val frames = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+        var active = 0
+        for (i in 0 until frames.length()) {
+            val energy = try { frames.getJSONObject(i).optInt("e") } catch (_: Exception) { 0 }
+            if (energy >= 3) active++
+        }
+        return active
+    }
+
     fun generationDiagnostics(context: Context): String {
         val prefs = BassSettings.prefs(context)
         val key = prefs.getString("melody_current_key", "").orEmpty()
@@ -224,9 +238,9 @@ object MelodyEngine {
         }
         // Do not reject a valid but quiet recording just because its absolute
         // energy sits below the fixed silence floor.
-        if (peakEnergy < 1) return emptyList()
+        if (peakEnergy < 4) return emptyList()
         val fixedSilence = 9 - adaptation / 20
-        val silenceFloor = minOf(fixedSilence, maxOf(1, (peakEnergy * 0.14).toInt()))
+        val silenceFloor = minOf(fixedSilence, maxOf(3, (peakEnergy * 0.14).toInt()))
         for (i in 0 until frames.length()) {
             val frame = try { frames.getJSONObject(i) } catch (_: Exception) { continue }
             val energy = frame.optInt("e")
@@ -309,16 +323,24 @@ object MelodyEngine {
         writeLibrary(context, library)
         if (BassSettings.prefs(context).getString("active_pattern_$key", "") == id) {
             BassSettings.prefs(context).edit().remove("active_pattern_$key").apply()
+            stopPlayback(context)
             cachedPatternId = ""
             cachedPatternEvents = emptyList()
         }
+    }
+
+    fun stopPlayback(context: Context) {
+        val vibrator = if (Build.VERSION.SDK_INT >= 31)
+            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+        else { @Suppress("DEPRECATION") context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator }
+        try { vibrator.cancel() } catch (_: Exception) {}
     }
 
     fun preview(context: Context, pattern: MelodyPattern) {
         val vibrator = if (Build.VERSION.SDK_INT >= 31)
             (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
         else { @Suppress("DEPRECATION") context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator }
-        val events = pattern.events.take(80)
+        val events = pattern.events.take(240)
         if (events.isEmpty()) return
         val start = events.first().at
         val timings = mutableListOf<Long>()
