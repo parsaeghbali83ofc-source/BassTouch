@@ -59,3 +59,5 @@ The app offers generic one-shot and waveform patterns, plus device-supported vib
 - Equalizer timeline marks merged events in amber; ordinary played events remain green and suppressed detections grey.
 - New installations default all Beat bands to Dynamic Thud 2.
 - Stale repeating output is cancelled if the audio capture stream stalls.
+
+Smart Beat uses rolling per-band intervals and phase-based assistance; the accepted tempo remains independently controlled for each band.
