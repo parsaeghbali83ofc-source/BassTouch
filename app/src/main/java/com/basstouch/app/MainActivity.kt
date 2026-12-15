@@ -164,7 +164,7 @@ class MainActivity : Activity() {
         modeGroup.setOnCheckedChangeListener { _, checkedId ->
             val selected = modeIds.getOrNull(checkedId - 5200)?.first ?: "smart_beat"
             modePrefs.edit().putString("operation_mode", selected).apply()
-            hapticSwitch.isEnabled = selected != "smart_melody"
+            if (selected == "smart_melody") {\n                modePrefs.edit().putBoolean(BassCaptureService.KEY_HAPTIC, true).apply()\n                hapticSwitch.isChecked = true\n            }\n            hapticSwitch.isEnabled = selected != "smart_melody"
             intensityBar.isEnabled = true
         }
         page.addView(modeGroup, marginParams(bottom = 8))
