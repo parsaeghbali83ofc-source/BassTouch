@@ -160,6 +160,12 @@ class VisualizerActivity : Activity() {
             setPadding(0, dp(4), 0, 0)
         }
         melodyCard.addView(melodyOutputSummary)
+        melodyCard.addView(TextView(this).apply {
+            text = "سبز: بیس اصلی  •  آبی: بیس کشیده  •  کهربایی: اکسنت  •  بنفش: بافت فرعی"
+            textSize = 10f
+            setTextColor(muted)
+            setPadding(0, dp(5), 0, 0)
+        })
         root.addView(melodyCard, margin(bottom = 14))
 
         BassSettings.profiles.forEachIndexed { index, band ->
