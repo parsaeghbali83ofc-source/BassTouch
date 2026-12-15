@@ -268,7 +268,8 @@ private class BandGraphView(
     private data class HapticMark(
         var ageFrames: Int,
         var durationMs: Long,
-        val played: Boolean
+        val played: Boolean,
+        var ongoing: Boolean = false
     )
 
     private val values = IntArray(72)
@@ -299,10 +300,11 @@ private class BandGraphView(
         System.arraycopy(values, 1, values, 0, values.size - 1)
         values[values.lastIndex] = level.coerceIn(0, 100)
         marks.forEach { it.ageFrames++ }
-        marks.removeAll { it.ageFrames > values.size }
+        marks.removeAll { !it.ongoing && it.ageFrames > values.size }
 
         when (state) {
             1, 2, 3 -> {
+                activeContinuous?.ongoing = false
                 activeContinuous = null
                 val isPlayed = state == 1 || state == 2
                 marks.add(HapticMark(0, durationMs.coerceAtLeast(frameMs), isPlayed))
@@ -310,13 +312,18 @@ private class BandGraphView(
             4, 5 -> {
                 val isPlayed = state == 4
                 if (activeContinuous == null || activeContinuous?.played != isPlayed) {
-                    activeContinuous = HapticMark(0, frameMs, isPlayed)
+                    activeContinuous?.ongoing = false
+                    activeContinuous = HapticMark(0, frameMs, isPlayed, true)
                     marks.add(activeContinuous!!)
                 } else {
                     activeContinuous?.durationMs = (activeContinuous?.durationMs ?: 0L) + frameMs
+                    activeContinuous?.ageFrames = 0
                 }
             }
-            else -> activeContinuous = null
+            else -> {
+                activeContinuous?.ongoing = false
+                activeContinuous = null
+            }
         }
         invalidate()
     }
@@ -349,7 +356,7 @@ private class BandGraphView(
         val laneBottom = height - dp(8).toFloat()
         canvas.drawLine(left, laneTop - dp(3), right, laneTop - dp(3), grid)
         marks.forEach { mark ->
-            val xRight = right - mark.ageFrames * step
+            val xRight = if (mark.ongoing) right else right - mark.ageFrames * step
             val barWidth = (mark.durationMs.toFloat() / lastFrameMs.toFloat() * step).coerceAtLeast(dp(3).toFloat())
             val xLeft = (xRight - barWidth).coerceAtLeast(left)
             val paint = if (mark.played) playedPaint else silentPaint
