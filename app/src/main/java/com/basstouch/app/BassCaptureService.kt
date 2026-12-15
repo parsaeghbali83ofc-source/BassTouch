@@ -230,7 +230,8 @@ class BassCaptureService : Service() {
             val smartBpm = prefs.getInt("band_${band.id}_smart_bpm", 0).coerceIn(40, 240)
             val period = if (smartBpm > 0) 60000L / smartBpm else 0L
             val elapsed = if (lastBeatAt[i] > 0L) now - lastBeatAt[i] else Long.MAX_VALUE
-            val smartWindow = smartAccepted && period > 0L && elapsed in (period - 100L)..(period + 100L)
+            val phase = if (period > 0L && lastBeatAt[i] > 0L) elapsed % period else Long.MAX_VALUE
+            val smartWindow = smartAccepted && period > 0L && lastBeatAt[i] > 0L && (phase <= 100L || phase >= period - 100L)
             val threshold = if (smartWindow) baseThreshold * 0.88 else baseThreshold
             val sensitivity = if (smartWindow) baseSensitivity * 0.62 else baseSensitivity
             if (!BassSettings.beatEnabled(prefs, band.id)) {
