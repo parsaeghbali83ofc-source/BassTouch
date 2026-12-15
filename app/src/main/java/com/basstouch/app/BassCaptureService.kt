@@ -116,6 +116,8 @@ class BassCaptureService : Service() {
             val hapticState = HapticState()
             var filled = 0
             var emptyReads = 0
+            var previousHighLevel = 0.0
+            var lastDistortionAt = 0L
             while (running) {
                 val count = try { record.read(readBuffer, 0, readBuffer.size, AudioRecord.READ_BLOCKING) } catch (_: Exception) { -1 }
                 if (count <= 0) {
@@ -142,10 +144,31 @@ class BassCaptureService : Service() {
                             smooth[i].toInt().coerceIn(0, 100)
                         }
                         val beatLevels = IntArray(raw.size) { raw[it].toInt().coerceIn(0, 100) }
+                        val highFlux = ((raw.getOrNull(4) ?: 0.0) - previousHighLevel).coerceAtLeast(0.0)
+                        previousHighLevel = raw.getOrNull(4) ?: 0.0
                         val hapticStates = IntArray(raw.size)
                         val hapticDurations = LongArray(raw.size)
                         val mergedCount = applyHaptics(beatLevels, noiseFloor, peakSinceBeat, armed, lastBeatAt,
                             sustainSince, sustainActive, hapticState, hapticStates, hapticDurations, beatTimes, smartBpms, smartConfidence)
+                        val fxPrefs = BassSettings.prefs(this@BassCaptureService)
+                        val fxNow = System.currentTimeMillis()
+                        val fxEnabled = fxPrefs.getBoolean("high_fx_enabled", true) &&
+                            BassSettings.enabled(fxPrefs, "high") && BassSettings.beatEnabled(fxPrefs, "high")
+                        val fxThreshold = fxPrefs.getInt("high_fx_threshold", 7).coerceIn(3, 24)
+                        if (fxEnabled && mergedCount == 0 && highFlux >= fxThreshold &&
+                            (beatLevels.getOrNull(4) ?: 0) >= 9 && fxNow - lastDistortionAt >= 78L) {
+                            val fxGain = fxPrefs.getInt("band_high_smart_gain", 100).coerceIn(50, 200) / 100.0
+                            val fxStrength = (highFlux * fxGain * fxPrefs.getInt(KEY_INTENSITY, 65) / 65.0).toInt().coerceIn(22, 100)
+                            try {
+                                vibrator?.cancel()
+                                vibrator?.vibrate(createDistortionEffect(fxStrength))
+                                hapticState.activeSustainBand = -1
+                                hapticState.beatUntil = fxNow + 142L
+                                hapticStates[4] = 7
+                                hapticDurations[4] = 132L
+                                lastDistortionAt = fxNow
+                            } catch (_: Exception) {}
+                        }
                         sendBroadcast(Intent(ACTION_LEVEL).setPackage(packageName)
                             .putExtra(EXTRA_LEVEL, levels.maxOrNull() ?: 0)
                             .putExtra(EXTRA_BANDS, levels)
@@ -224,9 +247,10 @@ class BassCaptureService : Service() {
             }
 
             // Beat detector from v0.3, independently armed for every band.
-            val baseThreshold = BassSettings.threshold(prefs, band.id).toDouble()
-            val baseSensitivity = prefs.getInt("band_${band.id}_beat_sensitivity", 7).coerceIn(1, 40).toDouble()
             val smartAccepted = prefs.getBoolean("band_${band.id}_smart_accepted", false)
+            val smartGain = prefs.getInt("band_${band.id}_smart_gain", 100).coerceIn(50, 200) / 100.0
+            val baseThreshold = BassSettings.threshold(prefs, band.id).toDouble() * if (smartAccepted) 0.78 else 1.0
+            val baseSensitivity = prefs.getInt("band_${band.id}_beat_sensitivity", 7).coerceIn(1, 40).toDouble() * if (smartAccepted) 0.72 else 1.0
             val smartBpm = prefs.getInt("band_${band.id}_smart_bpm", 0).coerceIn(40, 240)
             val period = if (smartBpm > 0) 60000L / smartBpm else 0L
             val elapsed = if (lastBeatAt[i] > 0L) now - lastBeatAt[i] else Long.MAX_VALUE
@@ -248,7 +272,7 @@ class BassCaptureService : Service() {
                 noiseFloor[i] * 0.985 + level * 0.015
             }
             val prominence = level - noiseFloor[i]
-            val configuredCooldown = BassSettings.cooldown(prefs, band.id).coerceIn(60, 800).toLong()
+            val configuredCooldown = (BassSettings.cooldown(prefs, band.id).coerceIn(60, 800) * if (smartAccepted) 0.78 else 1.0).toLong().coerceAtLeast(48L)
             val minInterval = if (smartAccepted && period > 0L) minOf(configuredCooldown, (period * 0.72).toLong()) else configuredCooldown
             if (BassSettings.beatEnabled(prefs, band.id) && armed[i] &&
                 level >= threshold.coerceAtLeast(3.0) &&
@@ -269,9 +293,9 @@ class BassCaptureService : Service() {
                     smartBpms[i] = bpm
                     smartConfidence[i] = (consistent * 100 / intervals.size).coerceIn(0, 100)
                 }
-                val bandIntensity = BassSettings.beatIntensity(prefs, band.id).coerceIn(0, 150)
+                val bandIntensity = BassSettings.beatIntensity(prefs, band.id).coerceIn(0, 150) * if (smartAccepted) 1.18 else 1.0
                 val smartBoost = if (smartWindow) 1.25 else 1.0
-                val strength = (level * globalIntensity / 100.0 * bandIntensity / 100.0 * smartBoost).toInt().coerceIn(0, 100)
+                val strength = (level * globalIntensity / 100.0 * bandIntensity / 100.0 * smartGain * smartBoost).toInt().coerceIn(0, 100)
                 if (strength > 0) {
                     val style = BassSettings.beatStyle(prefs, band)
                     visualDuration[i] = when {
@@ -401,6 +425,13 @@ class BassCaptureService : Service() {
             visualState[index] = if (index == sustained) 4 else 5
         }
         return 0
+    }
+
+    private fun createDistortionEffect(strength: Int): VibrationEffect {
+        val a = (strength * 2.55).toInt().coerceIn(1, 255)
+        return VibrationEffect.createWaveform(
+            longArrayOf(0, 12, 9, 20, 7, 11, 13, 24, 8, 14),
+            intArrayOf(0, a, 0, (a * 0.42).toInt(), 0, (a * 0.92).toInt(), 0, (a * 0.58).toInt(), 0, (a * 0.78).toInt()), -1)
     }
 
     private fun createDynamicThudEffect(
@@ -560,8 +591,10 @@ private object BassFft {
         val globalGain = prefs.getInt("global_gain", 100).coerceIn(0, 300) / 100.0
         return BassSettings.profiles.map { band ->
             if (!BassSettings.enabled(prefs, band.id)) return@map 0.0
-            val first = ceil(BassSettings.low(prefs, band).toDouble() * n / sampleRate).toInt().coerceAtLeast(1)
-            val last = floor(BassSettings.high(prefs, band).toDouble() * n / sampleRate).toInt().coerceAtMost(n / 2 - 1)
+            val smart = prefs.getBoolean("band_${band.id}_smart_accepted", false)
+            val rangeFactor = if (smart) 1.06 else 1.0
+            val first = ceil(BassSettings.low(prefs, band).toDouble() / rangeFactor * n / sampleRate).toInt().coerceAtLeast(1)
+            val last = floor(BassSettings.high(prefs, band).toDouble() * rangeFactor * n / sampleRate).toInt().coerceAtMost(n / 2 - 1)
             if (last < first) return@map 0.0
             var energy = 0.0; var bins = 0
             for (bin in first..last) {
@@ -571,10 +604,11 @@ private object BassFft {
             val rms = if (bins > 0) sqrt(energy / bins) else 0.0
             val db = 20.0 * log10(rms + 1e-9)
             val base = (((db + 72.0) / 72.0) * 100.0).coerceIn(0.0, 100.0)
-            val gained = base * BassSettings.gain(prefs, band.id) / 100.0 * globalGain
-            val threshold = BassSettings.threshold(prefs, band.id).toDouble()
+            val smartGain = if (smart) prefs.getInt("band_${band.id}_smart_gain", 100).coerceIn(50, 200) / 100.0 else 1.0
+            val gained = base * BassSettings.gain(prefs, band.id) / 100.0 * globalGain * smartGain * if (smart) 1.10 else 1.0
+            val threshold = BassSettings.threshold(prefs, band.id).toDouble() * if (smart) 0.82 else 1.0
             val normalized = ((gained - threshold) / (100.0 - threshold).coerceAtLeast(1.0)).coerceIn(0.0, 1.0)
-            normalized.pow(BassSettings.curve(prefs, band.id).coerceIn(0.25f, 3f).toDouble()).coerceIn(0.0, 1.0) * 100.0
+            normalized.pow((BassSettings.curve(prefs, band.id) * if (smart) 0.88f else 1.0f).coerceIn(0.25f, 3f).toDouble()).coerceIn(0.0, 1.0) * 100.0
         }.toDoubleArray()
     }
 }
