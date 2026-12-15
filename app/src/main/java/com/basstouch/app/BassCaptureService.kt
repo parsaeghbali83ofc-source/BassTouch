@@ -127,8 +127,7 @@ class BassCaptureService : Service() {
         val prefs = BassSettings.prefs(this)
         if (!prefs.getBoolean(KEY_HAPTIC, true)) return
         val intensity = prefs.getInt(KEY_INTENSITY, 65).coerceIn(0, 100)
-        val gain = prefs.getInt("global_gain", 100).coerceIn(0, 300)
-        val adjusted = levels.map { (it * intensity / 100.0 * gain / 100.0).toInt().coerceIn(0, 100) }
+        val adjusted = levels.map { (it * intensity / 100.0).toInt().coerceIn(0, 100) }
         val selected = adjusted.indices.maxByOrNull { adjusted[it] } ?: return
         val scaled = adjusted[selected]
         if (scaled < 3) return
