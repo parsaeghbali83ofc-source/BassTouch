@@ -147,7 +147,7 @@ class SmartMelodyActivity : Activity() {
                 val frames = MelodyEngine.analysisFrameCount(this@SmartMelodyActivity)
                 val count = MelodyEngine.generateCandidates(this@SmartMelodyActivity)
                 android.widget.Toast.makeText(this@SmartMelodyActivity,
-                    if (count > 0) "سه برداشت ساخته شد" else "هنوز داده کافی نیست؛ دریافت موسیقی را ادامه بده. فریم‌های تحلیل: $frames",
+                    if (count > 0) "سه برداشت ساخته شد" else "فریم‌ها ثبت شده‌اند، اما رویداد صوتی قابل استخراج نیست. ${MelodyEngine.generationDiagnostics(this@SmartMelodyActivity)}",
                     android.widget.Toast.LENGTH_LONG).show()
                 refreshPatterns()
                 refreshAnalysis()
