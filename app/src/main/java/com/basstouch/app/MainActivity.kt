@@ -14,6 +14,8 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.RadioGroup
+import android.widget.RadioButton
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
@@ -133,6 +135,45 @@ class MainActivity : Activity() {
         }
         page.addView(stopButton, marginParams(top = 8, bottom = 8).also { it.height = dp(48) })
 
+        val modeLabel = TextView(this).apply {
+            text = "حالت عملکرد"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        page.addView(modeLabel)
+        val modePrefs = getSharedPreferences(BassCaptureService.PREFS, MODE_PRIVATE)
+        val modeGroup = RadioGroup(this).apply {
+            orientation = RadioGroup.HORIZONTAL
+            setBackgroundColor(panel)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        val modeIds = listOf("manual" to "دستی", "smart_beat" to "اسمارت بیت", "smart_melody" to "ملودی")
+        modeIds.forEachIndexed { index, pair ->
+            val radio = RadioButton(this).apply {
+                id = 5200 + index
+                text = pair.second
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                buttonTintList = android.content.res.ColorStateList.valueOf(accent)
+                isChecked = modePrefs.getString("operation_mode", "smart_beat") == pair.first
+                layoutParams = RadioGroup.LayoutParams(0, dp(46), 1f)
+            }
+            modeGroup.addView(radio)
+        }
+        modeGroup.setOnCheckedChangeListener { _, checkedId ->
+            val selected = modeIds.getOrNull(checkedId - 5200)?.first ?: "smart_beat"
+            modePrefs.edit().putString("operation_mode", selected).apply()
+            hapticSwitch.isEnabled = selected != "smart_melody"
+            intensityBar.isEnabled = true
+        }
+        page.addView(modeGroup, marginParams(bottom = 8))
+        val melodyButton = Button(this).apply {
+            text = "Smart Melody  •  استودیو ملودی"
+            setOnClickListener { startActivity(Intent(this@MainActivity, SmartMelodyActivity::class.java)) }
+        }
+        page.addView(melodyButton, marginParams(top = 0, bottom = 8).also { it.height = dp(48) })
+
         val visualizerButton = Button(this).apply {
             text = "Equalizer  •  اکولایزر"
             setOnClickListener { startActivity(Intent(this@MainActivity, VisualizerActivity::class.java)) }
@@ -205,6 +246,7 @@ class MainActivity : Activity() {
         setContentView(page)
         hapticSwitch.isChecked = getSharedPreferences(BassCaptureService.PREFS, MODE_PRIVATE)
             .getBoolean(BassCaptureService.KEY_HAPTIC, true)
+        hapticSwitch.isEnabled = modePrefs.getString("operation_mode", "smart_beat") != "smart_melody"
     }
 
     private fun beginCaptureFlow() {
