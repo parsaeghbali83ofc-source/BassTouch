@@ -29,6 +29,7 @@ class VisualizerActivity : Activity() {
     private val green = Color.rgb(53, 212, 154)
     private val silent = Color.rgb(115, 124, 140)
     private val mergedColor = Color.rgb(245, 184, 75)
+    private val distortionColor = Color.rgb(255, 92, 130)
     private val graphs = mutableMapOf<String, BandGraphView>()
     private lateinit var overall: TextView
     private lateinit var output: TextView
@@ -157,7 +158,7 @@ class VisualizerActivity : Activity() {
                 Color.rgb(64, 210, 170), Color.rgb(90, 174, 245),
                 Color.rgb(190, 145, 255), Color.rgb(245, 184, 75),
                 Color.rgb(245, 115, 145)
-            )[index], green, silent, mergedColor)
+            )[index], green, silent, mergedColor, distortionColor)
             graphs[band.id] = graph
             card.addView(graph, LinearLayout.LayoutParams(-1, dp(94)))
 
@@ -265,7 +266,8 @@ private class BandGraphView(
     private val traceColor: Int,
     private val playedColor: Int,
     private val silentColor: Int,
-    private val mergedColor: Int
+    private val mergedColor: Int,
+    private val distortionColor: Int
 ) : View(context) {
     private data class HapticMark(
         var ageFrames: Int,
@@ -298,6 +300,7 @@ private class BandGraphView(
     private val playedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = playedColor; style = Paint.Style.FILL }
     private val silentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = silentColor; style = Paint.Style.FILL }
     private val mergedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = mergedColor; style = Paint.Style.FILL }
+    private val distortionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = distortionColor; style = Paint.Style.FILL }
 
     fun push(level: Int, state: Int, durationMs: Long, frameMs: Long) {
         lastFrameMs = frameMs.coerceAtLeast(1L)
@@ -307,11 +310,11 @@ private class BandGraphView(
         marks.removeAll { !it.ongoing && it.ageFrames > values.size }
 
         when (state) {
-            1, 2, 3, 6 -> {
+            1, 2, 3, 6, 7 -> {
                 activeContinuous?.ongoing = false
                 activeContinuous = null
-                val isPlayed = state == 1 || state == 2 || state == 6
-                marks.add(HapticMark(0, durationMs.coerceAtLeast(frameMs), isPlayed, state == 6))
+                val isPlayed = state == 1 || state == 2 || state == 6 || state == 7
+                marks.add(HapticMark(0, durationMs.coerceAtLeast(frameMs), isPlayed, state == 6 || state == 7))
             }
             4, 5 -> {
                 val isPlayed = state == 4
@@ -363,7 +366,7 @@ private class BandGraphView(
             val xRight = if (mark.ongoing) right else right - mark.ageFrames * step
             val barWidth = (mark.durationMs.toFloat() / lastFrameMs.toFloat() * step).coerceAtLeast(dp(3).toFloat())
             val xLeft = (xRight - barWidth).coerceAtLeast(left)
-            val paint = when { mark.merged -> mergedPaint; mark.played -> playedPaint; else -> silentPaint }
+            val paint = when { mark.merged && mark.durationMs <= 140L -> distortionPaint; mark.merged -> mergedPaint; mark.played -> playedPaint; else -> silentPaint }
             canvas.drawRoundRect(xLeft, laneTop, xRight.coerceAtLeast(xLeft + dp(2)), laneBottom, dp(3).toFloat(), dp(3).toFloat(), paint)
         }
     }
