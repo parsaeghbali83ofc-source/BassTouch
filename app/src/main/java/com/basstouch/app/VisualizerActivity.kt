@@ -3,6 +3,7 @@ package com.basstouch.app
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -16,8 +17,9 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
-import android.content.Intent
 
 class VisualizerActivity : Activity() {
     private val bg = Color.rgb(12, 14, 20)
@@ -25,10 +27,8 @@ class VisualizerActivity : Activity() {
     private val accent = Color.rgb(64, 210, 170)
     private val muted = Color.rgb(155, 163, 178)
     private val green = Color.rgb(53, 212, 154)
-    private val amber = Color.rgb(245, 184, 75)
-    private val inactive = Color.rgb(135, 143, 157)
-    private val traces = mutableMapOf<String, FrequencyTraceView>()
-    private val markers = mutableMapOf<String, TextView>()
+    private val silent = Color.rgb(115, 124, 140)
+    private val graphs = mutableMapOf<String, BandGraphView>()
     private lateinit var overall: TextView
     private lateinit var output: TextView
     private var receiverRegistered = false
@@ -37,28 +37,28 @@ class VisualizerActivity : Activity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val levels = intent?.getIntArrayExtra(BassCaptureService.EXTRA_BANDS) ?: return
             val states = intent.getIntArrayExtra(BassCaptureService.EXTRA_HAPTIC_STATE) ?: IntArray(levels.size)
+            val durations = intent.getLongArrayExtra(BassCaptureService.EXTRA_HAPTIC_DURATION) ?: LongArray(levels.size)
+            val frameMs = intent.getLongExtra(BassCaptureService.EXTRA_FRAME_DURATION, 93L).coerceAtLeast(1L)
             val merged = intent.getIntExtra(BassCaptureService.EXTRA_MERGED_COUNT, 0)
             overall.text = "${levels.maxOrNull() ?: 0}%"
-            var activeBeats = 0
-            var sustainCount = 0
+            var played = 0
+            var mutedCount = 0
             BassSettings.profiles.forEachIndexed { index, band ->
-                val level = levels.getOrNull(index) ?: 0
                 val state = states.getOrNull(index) ?: 0
-                traces[band.id]?.push(level)
-                val marker = markers[band.id] ?: return@forEachIndexed
-                when (state) {
-                    1 -> { marker.text = "BEAT  •  PLAYED"; marker.setTextColor(green); activeBeats++ }
-                    2 -> { marker.text = "MERGED  •  PLAYED"; marker.setTextColor(green); activeBeats++ }
-                    3 -> { marker.text = "DETECTED  •  NOT PLAYED"; marker.setTextColor(inactive) }
-                    4 -> { marker.text = "SUSTAIN  •  ACTIVE"; marker.setTextColor(green); sustainCount++ }
-                    5 -> { marker.text = "SUSTAIN  •  WAITING"; marker.setTextColor(amber); sustainCount++ }
-                    else -> { marker.text = "IDLE"; marker.setTextColor(muted) }
-                }
+                graphs[band.id]?.push(
+                    levels.getOrNull(index) ?: 0,
+                    state,
+                    durations.getOrNull(index) ?: 0L,
+                    frameMs
+                )
+                if (state == 1 || state == 2 || state == 4) played++
+                if (state == 3 || state == 5) mutedCount++
             }
             output.text = when {
-                merged > 1 && activeBeats > 1 -> "DYNAMIC THUD 2  •  $activeBeats HITS"
-                activeBeats == 1 -> "BEAT OUTPUT  •  1 HIT"
-                sustainCount > 0 -> "SUSTAIN OUTPUT  •  $sustainCount BAND(S)"
+                merged > 1 -> "DYNAMIC THUD 2  •  $merged HITS"
+                played > 0 && mutedCount > 0 -> "$played PLAYING  •  $mutedCount SILENCED"
+                played > 0 -> "$played ACTIVE OUTPUT(S)"
+                mutedCount > 0 -> "$mutedCount DETECTED  •  SILENCED"
                 else -> "OUTPUT IDLE"
             }
         }
@@ -80,30 +80,30 @@ class VisualizerActivity : Activity() {
         }
         scroll.addView(root)
         root.addView(TextView(this).apply {
-            text = "LIVE VISUALIZER"
+            text = "BASSTOUCH  /  EQUALIZER"
             textSize = 12f
-            letterSpacing = 0.16f
+            letterSpacing = 0.14f
             setTextColor(accent)
             typeface = Typeface.DEFAULT_BOLD
         })
         root.addView(TextView(this).apply {
-            text = "Frequency response"
-            textSize = 27f
+            text = "Live frequency map"
+            textSize = 26f
             setTextColor(Color.WHITE)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setPadding(0, dp(5), 0, dp(2))
         })
         root.addView(TextView(this).apply {
-            text = "هر خط، سطح زنده یک باند فرکانسی را نشان می‌دهد. نشانگر زیر آن می‌گوید سیگنال واقعاً به موتور رسیده یا نه."
+            text = "نمودار بالا انرژی فرکانس را نشان می‌دهد؛ نوار پایین، زمان و طول واقعی خروجی ویبره را ثبت می‌کند."
             textSize = 12f
             setTextColor(muted)
-            setPadding(0, 0, 0, dp(16))
+            setPadding(0, 0, 0, dp(14))
         })
 
         val summary = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             background = rounded(panel, 18)
         }
         summary.addView(TextView(this).apply {
@@ -113,10 +113,10 @@ class VisualizerActivity : Activity() {
         })
         overall = TextView(this).apply {
             text = "--%"
-            textSize = 42f
+            textSize = 40f
             setTextColor(accent)
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(2), 0, dp(4))
+            setPadding(0, dp(2), 0, dp(3))
         }
         summary.addView(overall)
         output = TextView(this).apply {
@@ -145,39 +145,83 @@ class VisualizerActivity : Activity() {
                 typeface = Typeface.DEFAULT_BOLD
             }, LinearLayout.LayoutParams(0, -2, 1f))
             header.addView(TextView(this).apply {
-                val prefs = BassSettings.prefs(this@VisualizerActivity)
-                text = "${BassSettings.low(prefs, band)}–${BassSettings.high(prefs, band)} Hz"
+                val p = BassSettings.prefs(this@VisualizerActivity)
+                text = "${BassSettings.low(p, band)}–${BassSettings.high(p, band)} Hz"
                 textSize = 11f
                 setTextColor(muted)
             })
             card.addView(header)
-            val trace = FrequencyTraceView(this, listOf(
+
+            val graph = BandGraphView(this, listOf(
                 Color.rgb(64, 210, 170), Color.rgb(90, 174, 245),
                 Color.rgb(190, 145, 255), Color.rgb(245, 184, 75),
                 Color.rgb(245, 115, 145)
-            )[index])
-            traces[band.id] = trace
-            card.addView(trace, LinearLayout.LayoutParams(-1, dp(66)))
-            val marker = TextView(this).apply {
-                text = "IDLE"
-                textSize = 10f
-                letterSpacing = 0.08f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(muted)
-                setPadding(0, dp(5), 0, 0)
+            )[index], green, silent)
+            graphs[band.id] = graph
+            card.addView(graph, LinearLayout.LayoutParams(-1, dp(94)))
+
+            val toggles = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(2), 0, 0)
             }
-            markers[band.id] = marker
-            card.addView(marker)
-            root.addView(card, margin(bottom = 9))
+            val beatToggle = Switch(this).apply {
+                text = "BEAT"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                isChecked = BassSettings.beatEnabled(BassSettings.prefs(this@VisualizerActivity), band.id)
+                setOnCheckedChangeListener { _, checked ->
+                    BassSettings.prefs(this@VisualizerActivity).edit()
+                        .putBoolean("band_${band.id}_beat_enabled", checked).apply()
+                }
+            }
+            val sustainToggle = Switch(this).apply {
+                text = "SUSTAIN"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                isChecked = BassSettings.sustainEnabled(BassSettings.prefs(this@VisualizerActivity), band.id)
+                setOnCheckedChangeListener { _, checked ->
+                    BassSettings.prefs(this@VisualizerActivity).edit()
+                        .putBoolean("band_${band.id}_sustain_enabled", checked).apply()
+                }
+            }
+            toggles.addView(beatToggle, LinearLayout.LayoutParams(0, dp(44), 1f))
+            toggles.addView(sustainToggle, LinearLayout.LayoutParams(0, dp(44), 1f))
+            card.addView(toggles)
+
+            val tailLabel = TextView(this).apply {
+                textSize = 11f
+                setTextColor(muted)
+                setPadding(0, dp(1), 0, 0)
+            }
+            val tail = SeekBar(this).apply {
+                max = 300
+                progress = BassSettings.thud2Sustain(BassSettings.prefs(this@VisualizerActivity), band.id)
+                progressTintList = android.content.res.ColorStateList.valueOf(accent)
+                thumbTintList = android.content.res.ColorStateList.valueOf(accent)
+                fun updateLabel(value: Int) { tailLabel.text = "THUD 2 TAIL  •  ${value} ms" }
+                updateLabel(progress)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, value: Int, fromUser: Boolean) {
+                        updateLabel(value)
+                        if (fromUser) BassSettings.prefs(this@VisualizerActivity).edit()
+                            .putInt("band_${band.id}_thud2_sustain_ms", value).apply()
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+            }
+            card.addView(tailLabel)
+            card.addView(tail)
+            root.addView(card, margin(bottom = 10))
         }
 
-        val legend = TextView(this).apply {
-            text = "GREEN  = played   •   GREY  = detected but not played   •   AMBER  = waiting behind Beat"
+        root.addView(TextView(this).apply {
+            text = "GREEN = PLAYED     GREY = DETECTED / SILENCED\nEach bar uses the same shape; its length represents vibration duration."
             textSize = 10f
             setTextColor(muted)
             setPadding(dp(2), dp(6), dp(2), 0)
-        }
-        root.addView(legend)
+        })
         setContentView(scroll)
     }
 
@@ -215,8 +259,22 @@ class VisualizerActivity : Activity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }
 
-private class FrequencyTraceView(context: Context, private val traceColor: Int) : View(context) {
+private class BandGraphView(
+    context: Context,
+    private val traceColor: Int,
+    private val playedColor: Int,
+    private val silentColor: Int
+) : View(context) {
+    private data class HapticMark(
+        var ageFrames: Int,
+        var durationMs: Long,
+        val played: Boolean
+    )
+
     private val values = IntArray(72)
+    private val marks = mutableListOf<HapticMark>()
+    private var activeContinuous: HapticMark? = null
+    private var lastFrameMs = 93L
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = traceColor
         strokeWidth = 3.2f
@@ -226,42 +284,78 @@ private class FrequencyTraceView(context: Context, private val traceColor: Int) 
     }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = traceColor
-        alpha = 32
+        alpha = 30
         style = Paint.Style.FILL
     }
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(54, 61, 76)
         strokeWidth = 1f
     }
+    private val playedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = playedColor; style = Paint.Style.FILL }
+    private val silentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = silentColor; style = Paint.Style.FILL }
 
-    fun push(level: Int) {
+    fun push(level: Int, state: Int, durationMs: Long, frameMs: Long) {
+        lastFrameMs = frameMs.coerceAtLeast(1L)
         System.arraycopy(values, 1, values, 0, values.size - 1)
         values[values.lastIndex] = level.coerceIn(0, 100)
-        postInvalidateOnAnimation()
+        marks.forEach { it.ageFrames++ }
+        marks.removeAll { it.ageFrames > values.size }
+
+        when (state) {
+            1, 2, 3 -> {
+                activeContinuous = null
+                val isPlayed = state == 1 || state == 2
+                marks.add(HapticMark(0, durationMs.coerceAtLeast(frameMs), isPlayed))
+            }
+            4, 5 -> {
+                val isPlayed = state == 4
+                if (activeContinuous == null || activeContinuous?.played != isPlayed) {
+                    activeContinuous = HapticMark(0, frameMs, isPlayed)
+                    marks.add(activeContinuous!!)
+                } else {
+                    activeContinuous?.durationMs = (activeContinuous?.durationMs ?: 0L) + frameMs
+                }
+            }
+            else -> activeContinuous = null
+        }
+        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val left = 2f
         val right = width - 2f
-        val top = 7f
-        val bottom = height - 7f
+        val top = dp(5).toFloat()
+        val waveBottom = height - dp(27).toFloat()
         for (i in 1..3) {
-            val y = top + (bottom - top) * i / 4f
+            val y = top + (waveBottom - top) * i / 4f
             canvas.drawLine(left, y, right, y, grid)
         }
         val path = Path()
         val step = (right - left) / (values.size - 1)
         values.forEachIndexed { index, value ->
             val x = left + index * step
-            val y = bottom - (value / 100f) * (bottom - top)
+            val y = waveBottom - (value / 100f) * (waveBottom - top)
             if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         canvas.drawPath(path, line)
         val area = Path(path)
-        area.lineTo(right, bottom)
-        area.lineTo(left, bottom)
+        area.lineTo(right, waveBottom)
+        area.lineTo(left, waveBottom)
         area.close()
         canvas.drawPath(area, fill)
+
+        val laneTop = height - dp(19).toFloat()
+        val laneBottom = height - dp(8).toFloat()
+        canvas.drawLine(left, laneTop - dp(3), right, laneTop - dp(3), grid)
+        marks.forEach { mark ->
+            val xRight = right - mark.ageFrames * step
+            val barWidth = (mark.durationMs.toFloat() / lastFrameMs.toFloat() * step).coerceAtLeast(dp(3).toFloat())
+            val xLeft = (xRight - barWidth).coerceAtLeast(left)
+            val paint = if (mark.played) playedPaint else silentPaint
+            canvas.drawRoundRect(xLeft, laneTop, xRight.coerceAtLeast(xLeft + dp(2)), laneBottom, dp(3).toFloat(), dp(3).toFloat(), paint)
+        }
     }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }
