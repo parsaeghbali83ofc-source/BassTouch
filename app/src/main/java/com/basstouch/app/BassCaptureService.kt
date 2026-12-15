@@ -265,7 +265,7 @@ class BassCaptureService : Service() {
                     val sorted = intervals.sorted()
                     val median = sorted[sorted.size / 2]
                     val bpm = (60000.0 / median).toInt().coerceIn(40, 240)
-                    val consistent = intervals.count { kotlin.math.abs(it - median) <= median * 0.18 }
+                    val consistent = intervals.count { kotlin.math.abs(it - median).toDouble() <= median * 0.18 }
                     smartBpms[i] = bpm
                     smartConfidence[i] = (consistent * 100 / intervals.size).coerceIn(0, 100)
                 }
@@ -416,6 +416,14 @@ class BassCaptureService : Service() {
             if (BassSettings.beatStyle(prefs, band) == "thud2") BassSettings.thud2Sustain(prefs, band.id) else 0
         }?.coerceIn(0, 300) ?: 0
         val amplitude = (peak * 2.55).toInt().coerceIn(1, 255)
+        if (tail == 0 && Build.VERSION.SDK_INT >= 30) {
+            val thud = VibrationEffect.Composition.PRIMITIVE_THUD
+            if (try { v.arePrimitivesSupported(thud).firstOrNull() == true } catch (_: Exception) { false }) {
+                return VibrationEffect.startComposition()
+                    .addPrimitive(thud, (peak / 100f).coerceIn(0.08f, 1f))
+                    .compose()
+            }
+        }
         val timings = mutableListOf(0L, 28L, 14L)
         val amplitudes = mutableListOf(0, amplitude, 0)
         val steps = (tail + 19) / 20
