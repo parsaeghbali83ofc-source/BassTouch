@@ -181,6 +181,11 @@ class SmartMelodyActivity : Activity() {
     private fun connectAndAnalyze() {
         val prefs = BassSettings.prefs(this)
         prefs.edit().putString("operation_mode", "smart_melody").putBoolean(BassCaptureService.KEY_HAPTIC, true).apply()
+        if (BassCaptureService.isCapturing) {
+            analysisLabel.text = "به دریافت صوت فعال متصل شدی؛ موسیقی را پخش کن."
+            refreshAnalysis()
+            return
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), requestAudio)
             return
@@ -218,8 +223,10 @@ class SmartMelodyActivity : Activity() {
 
     private fun refreshAnalysis() {
         val frames = MelodyEngine.analysisFrameCount(this)
-        analysisLabel.text = if (frames >= 5) "تحلیل زنده فعال است • $frames فریم دریافت شده" else "در انتظار دریافت صدا • $frames فریم؛ دکمه اتصال را بزن و موسیقی را پخش کن."
-        generateButton.isEnabled = frames >= 5
+        val active = MelodyEngine.analysisActiveFrameCount(this)
+        val captureState = if (BassCaptureService.isCapturing) "دریافت متصل" else "دریافت قطع است"
+        analysisLabel.text = "$captureState • کل فریم‌ها: $frames • فریم‌های دارای سیگنال: $active"
+        generateButton.isEnabled = active >= 8
         generateButton.alpha = if (generateButton.isEnabled) 1f else 0.55f
     }
 
@@ -267,8 +274,12 @@ class SmartMelodyActivity : Activity() {
             })
             val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             actions.addView(Button(this@SmartMelodyActivity).apply {
-                text = "پیش‌نمایش"
-                setOnClickListener { MelodyEngine.preview(this@SmartMelodyActivity, pattern) }
+                text = "انتخاب و پخش"
+                setOnClickListener {
+                    MelodyEngine.selectPattern(this@SmartMelodyActivity, key, pattern.id)
+                    MelodyEngine.preview(this@SmartMelodyActivity, pattern)
+                    refreshPatterns()
+                }
             }, LinearLayout.LayoutParams(0, dp(44), 1f))
             actions.addView(Button(this@SmartMelodyActivity).apply {
                 text = if (pattern.approved) "تأیید شد" else "تأیید + تکامل"
@@ -285,12 +296,8 @@ class SmartMelodyActivity : Activity() {
             }, LinearLayout.LayoutParams(0, dp(44), 1f))
             card.addView(actions)
             card.addView(Button(this@SmartMelodyActivity).apply {
-                text = if (pattern.selected) "برای پخش انتخاب شده" else "انتخاب این ملودی برای پخش"
-                isEnabled = !pattern.selected
-                setOnClickListener {
-                    MelodyEngine.selectPattern(this@SmartMelodyActivity, key, pattern.id)
-                    refreshPatterns()
-                }
+                text = "توقف پخش"
+                setOnClickListener { MelodyEngine.stopPlayback(this@SmartMelodyActivity) }
             }, params(top = 5))
             list.addView(card, params(bottom = 9))
         }
