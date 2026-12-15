@@ -167,8 +167,11 @@ class MainActivity : Activity() {
             if (selected == "smart_melody") {
                 modePrefs.edit().putBoolean(BassCaptureService.KEY_HAPTIC, true).apply()
                 hapticSwitch.isChecked = true
+                hapticSwitch.isEnabled = false
+                startActivity(Intent(this@MainActivity, SmartMelodyActivity::class.java))
+                return@setOnCheckedChangeListener
             }
-            hapticSwitch.isEnabled = selected != "smart_melody"
+            hapticSwitch.isEnabled = true
             intensityBar.isEnabled = true
         }
         page.addView(modeGroup, marginParams(bottom = 8))
@@ -254,6 +257,11 @@ class MainActivity : Activity() {
     }
 
     private fun beginCaptureFlow() {
+        if (getSharedPreferences(BassCaptureService.PREFS, MODE_PRIVATE)
+                .getString("operation_mode", "smart_beat") == "smart_melody") {
+            startActivity(Intent(this, SmartMelodyActivity::class.java))
+            return
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), requestAudio)
             return
