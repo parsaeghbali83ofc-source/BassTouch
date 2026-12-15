@@ -140,7 +140,11 @@ class BassCaptureService : Service() {
                     System.arraycopy(readBuffer, offset, samples, filled, copy)
                     filled += copy; offset += copy
                     if (filled == fftSize) {
-                        val raw = BassFft.levels(samples, SAMPLE_RATE, prefs)
+                        // One FFT pass is the single source of truth for both the EQ/haptic
+                        // display path and Smart Melody. Raw spectral bands are never altered by
+                        // haptic gains, thresholds, curves, or enabled toggles.
+                        val analysisRaw = BassFft.levels(samples, SAMPLE_RATE, prefs, analysisOnly = true)
+                        val raw = BassFft.applyOutputSettings(analysisRaw, prefs)
                         val factor = prefs.getInt("smoothing", 68).coerceIn(0, 95) / 100.0
                         val levels = IntArray(raw.size) { i ->
                             smooth[i] = smooth[i] * factor + raw[i] * (1.0 - factor)
@@ -152,10 +156,8 @@ class BassCaptureService : Service() {
                         val hapticStates = IntArray(raw.size)
                         val hapticDurations = LongArray(raw.size)
                         val operationMode = BassSettings.prefs(this@BassCaptureService).getString("operation_mode", "smart_beat") ?: "smart_beat"
-                        // Always record analysis frames while capture is active. The selected mode
-                        // controls only whether the melody engine is allowed to play haptics.
-                        val melodyLevels = BassFft.levels(samples, SAMPLE_RATE, prefs, analysisOnly = true)
-                            .map { it.toInt().coerceIn(0, 100) }.toIntArray()
+                        // Smart Melody consumes the exact same five-band FFT frame as the EQ.
+                        val melodyLevels = analysisRaw.map { it.toInt().coerceIn(0, 100) }.toIntArray()
                         MelodyEngine.processFrame(this@BassCaptureService, melodyLevels, vibrator,
                             playHaptics = operationMode == "smart_melody")
                         val mergedCount = if (operationMode == "smart_melody") 0 else
@@ -607,13 +609,9 @@ private object BassFft {
             }
             len = len shl 1
         }
-        val globalGain = prefs.getInt("global_gain", 100).coerceIn(0, 300) / 100.0
-        return BassSettings.profiles.map { band ->
-            if (!analysisOnly && !BassSettings.enabled(prefs, band.id)) return@map 0.0
-            val smart = prefs.getString("operation_mode", "smart_beat") == "smart_beat" && prefs.getBoolean("band_${band.id}_smart_accepted", false)
-            val rangeFactor = if (smart) 1.06 else 1.0
-            val first = ceil(BassSettings.low(prefs, band).toDouble() / rangeFactor * n / sampleRate).toInt().coerceAtLeast(1)
-            val last = floor(BassSettings.high(prefs, band).toDouble() * rangeFactor * n / sampleRate).toInt().coerceAtMost(n / 2 - 1)
+        val baseLevels = BassSettings.profiles.map { band ->
+            val first = ceil(BassSettings.low(prefs, band).toDouble() / n * n / sampleRate).toInt().coerceAtLeast(1)
+            val last = floor(BassSettings.high(prefs, band).toDouble() * n / sampleRate).toInt().coerceAtMost(n / 2 - 1)
             if (last < first) return@map 0.0
             var energy = 0.0; var bins = 0
             for (bin in first..last) {
@@ -622,10 +620,21 @@ private object BassFft {
             }
             val rms = if (bins > 0) sqrt(energy / bins) else 0.0
             val db = 20.0 * log10(rms + 1e-9)
-            val base = (((db + 72.0) / 72.0) * 100.0).coerceIn(0.0, 100.0)
-            // Smart Melody analyzes the spectrum independently of haptic band toggles,
-            // gain, threshold and curve settings; those belong to playback modes only.
-            if (analysisOnly) return@map base
+            (((db + 72.0) / 72.0) * 100.0).coerceIn(0.0, 100.0)
+        }.toDoubleArray()
+        return if (analysisOnly) baseLevels else applyOutputSettings(baseLevels, prefs)
+    }
+
+    fun applyOutputSettings(baseLevels: DoubleArray, prefs: android.content.SharedPreferences): DoubleArray {
+        val globalGain = prefs.getInt("global_gain", 100).coerceIn(0, 300) / 100.0
+        return BassSettings.profiles.mapIndexed { index, band ->
+            val base = baseLevels.getOrElse(index) { 0.0 }
+            if (!BassSettings.enabled(prefs, band.id)) return@mapIndexed 0.0
+            val smart = prefs.getString("operation_mode", "smart_beat") == "smart_beat" && prefs.getBoolean("band_${band.id}_smart_accepted", false)
+            val rangeFactor = if (smart) 1.06 else 1.0
+            val first = ceil(BassSettings.low(prefs, band).toDouble() / rangeFactor).toInt().coerceAtLeast(1)
+            val last = floor(BassSettings.high(prefs, band).toDouble() * rangeFactor).toInt()
+            // Band ranges have already been applied during the shared FFT pass.
             val smartGain = if (smart) prefs.getInt("band_${band.id}_smart_gain", 100).coerceIn(50, 200) / 100.0 else 1.0
             val gained = base * BassSettings.gain(prefs, band.id) / 100.0 * globalGain * smartGain * if (smart) 1.10 else 1.0
             val threshold = BassSettings.threshold(prefs, band.id).toDouble() * if (smart) 0.82 else 1.0
