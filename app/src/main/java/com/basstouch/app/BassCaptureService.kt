@@ -33,6 +33,8 @@ class BassCaptureService : Service() {
         const val ACTION_LEVEL = "com.basstouch.action.LEVEL"
         const val EXTRA_LEVEL = "level"
         const val EXTRA_BANDS = "bands"
+        const val EXTRA_HAPTIC_STATE = "haptic_state"
+        const val EXTRA_MERGED_COUNT = "merged_count"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val PREFS = BassSettings.PREFS
@@ -121,11 +123,15 @@ class BassCaptureService : Service() {
                             smooth[i] = smooth[i] * factor + raw[i] * (1.0 - factor)
                             smooth[i].toInt().coerceIn(0, 100)
                         }
-                        sendBroadcast(Intent(ACTION_LEVEL).setPackage(packageName)
-                            .putExtra(EXTRA_LEVEL, levels.maxOrNull() ?: 0).putExtra(EXTRA_BANDS, levels))
                         val beatLevels = IntArray(raw.size) { raw[it].toInt().coerceIn(0, 100) }
-                        applyHaptics(beatLevels, noiseFloor, peakSinceBeat, armed, lastBeatAt,
-                            sustainSince, sustainActive, hapticState)
+                        val hapticStates = IntArray(raw.size)
+                        val mergedCount = applyHaptics(beatLevels, noiseFloor, peakSinceBeat, armed, lastBeatAt,
+                            sustainSince, sustainActive, hapticState, hapticStates)
+                        sendBroadcast(Intent(ACTION_LEVEL).setPackage(packageName)
+                            .putExtra(EXTRA_LEVEL, levels.maxOrNull() ?: 0)
+                            .putExtra(EXTRA_BANDS, levels)
+                            .putExtra(EXTRA_HAPTIC_STATE, hapticStates)
+                            .putExtra(EXTRA_MERGED_COUNT, mergedCount))
                         filled = 0
                     }
                 }
@@ -146,15 +152,17 @@ class BassCaptureService : Service() {
         lastBeatAt: LongArray,
         sustainSince: LongArray,
         sustainActive: BooleanArray,
-        state: HapticState
-    ) {
+        state: HapticState,
+        visualState: IntArray
+    ): Int {
+        visualState.fill(0)
         val prefs = BassSettings.prefs(this)
         val v = vibrator ?: return
         if (!prefs.getBoolean(KEY_HAPTIC, true)) {
             if (state.activeSustainBand != -1) v.cancel()
             state.activeSustainBand = -1
             state.beatUntil = 0L
-            return
+            return 0
         }
         val globalIntensity = prefs.getInt(KEY_INTENSITY, 65).coerceIn(0, 150)
         val now = System.currentTimeMillis()
@@ -209,14 +217,39 @@ class BassCaptureService : Service() {
                 lastBeatAt[i] = now
                 val bandIntensity = BassSettings.beatIntensity(prefs, band.id).coerceIn(0, 150)
                 val strength = (level * globalIntensity / 100.0 * bandIntensity / 100.0).toInt().coerceIn(0, 100)
-                if (strength > 0) beatCandidates.add(i to strength)
+                if (strength > 0) {
+                    beatCandidates.add(i to strength)
+                    visualState[i] = 3 // Detected, waiting for output arbitration.
+                }
             } else if (!armed[i] && level > peakSinceBeat[i]) {
                 peakSinceBeat[i] = level
             }
         }
 
-        // Beat events have priority; on a single-motor phone, two independent
-        // haptic patterns cannot physically run at the same time.
+        // Thud 2 is a dynamic multi-band mode. Every simultaneous band
+        // configured as Thud 2 (or the original Thud primitive) contributes
+        // one short hit; intensity is preserved per band instead of ranking
+        // the candidates down to a single winner.
+        val dynamicThuds = beatCandidates.filter { (index, _) ->
+            val style = BassSettings.beatStyle(prefs, BassSettings.profiles[index])
+            style == "thud2" || style == "primitive_${VibrationEffect.Composition.PRIMITIVE_THUD}"
+        }.sortedBy { it.first }
+
+        if (dynamicThuds.isNotEmpty()) {
+            try {
+                v.vibrate(createDynamicThudEffect(v, dynamicThuds))
+            } catch (_: Exception) {
+                val fallback = dynamicThuds.first()
+                v.vibrate(VibrationEffect.createOneShot(28L, (fallback.second * 2.55).toInt().coerceIn(1, 255)))
+            }
+            dynamicThuds.forEach { (index, _) -> visualState[index] = if (dynamicThuds.size > 1) 2 else 1 }
+            val effectDuration = dynamicThuds.size * 52L
+            state.beatUntil = now + effectDuration + 90L
+            state.activeSustainBand = -1
+            return dynamicThuds.size
+        }
+
+        // Other legacy patterns retain their existing single-winner behavior.
         val selectedBeat = beatCandidates.maxByOrNull { it.second }
         if (selectedBeat != null) {
             val band = BassSettings.profiles[selectedBeat.first]
@@ -229,13 +262,17 @@ class BassCaptureService : Service() {
             } catch (_: Exception) {
                 try { v.vibrate(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE)) } catch (_: Exception) {}
             }
+            visualState[selectedBeat.first] = 1
             val effectDuration = if (style == "triple_tap") 160L else duration
             state.beatUntil = now + effectDuration + 100L
             state.activeSustainBand = -1
-            return
+            return 1
         }
 
-        if (now < state.beatUntil) return
+        if (now < state.beatUntil) {
+            sustainActive.indices.filter { sustainActive[it] }.forEach { visualState[it] = 5 }
+            return 0
+        }
 
         // If several bands are sustained, the strongest one owns the actuator.
         val sustained = levels.indices
@@ -247,7 +284,7 @@ class BassCaptureService : Service() {
                 try { v.cancel() } catch (_: Exception) {}
                 state.activeSustainBand = -1
             }
-            return
+            return 0
         }
 
         if (state.activeSustainBand != sustained) {
@@ -258,7 +295,7 @@ class BassCaptureService : Service() {
             if (strength <= 0) {
                 if (state.activeSustainBand != -1) v.cancel()
                 state.activeSustainBand = -1
-                return
+                return 0
             }
             val amplitude = (strength * 2.55).toInt().coerceIn(1, 255)
             try {
@@ -269,11 +306,36 @@ class BassCaptureService : Service() {
                 state.activeSustainBand = sustained
             }
         }
+        sustainActive.indices.filter { sustainActive[it] }.forEach { visualState[it] = 4 }
+        return 0
+    }
+
+    private fun createDynamicThudEffect(v: Vibrator, candidates: List<Pair<Int, Int>>): VibrationEffect {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val thud = VibrationEffect.Composition.PRIMITIVE_THUD
+            if (try { v.arePrimitivesSupported(thud).firstOrNull() == true } catch (_: Exception) { false }) {
+                val composition = VibrationEffect.startComposition()
+                candidates.forEachIndexed { index, candidate ->
+                    val scale = (candidate.second / 100f).coerceIn(0.08f, 1f)
+                    composition.addPrimitive(thud, scale, index * 48)
+                }
+                return composition.compose()
+            }
+        }
+        val timings = LongArray(candidates.size * 2) { index -> if (index % 2 == 0) 0L else 25L }
+        val amplitudes = IntArray(candidates.size * 2) { index ->
+            if (index % 2 == 0) 0
+            else (candidates[index / 2].second * 2.55).toInt().coerceIn(1, 255)
+        }
+        return VibrationEffect.createWaveform(timings, amplitudes, -1)
     }
 
     private fun createBeatEffect(v: Vibrator, style: String, duration: Long, amplitude: Int, strength: Int): VibrationEffect {
         val a = amplitude.coerceIn(1, 255)
         return when {
+            style == "thud2" -> VibrationEffect.createWaveform(
+                longArrayOf(0, 26, 20, 26, 20, 26),
+                intArrayOf(0, a, 0, (a * 0.78).toInt().coerceAtLeast(1), 0, (a * 0.58).toInt().coerceAtLeast(1)), -1)
             style == "triple_tap" -> VibrationEffect.createWaveform(
                 longArrayOf(0, 28, 38, 28, 38, 28),
                 intArrayOf(0, a, 0, (a * 0.82).toInt().coerceAtLeast(1), 0, (a * 0.65).toInt().coerceAtLeast(1)), -1)
