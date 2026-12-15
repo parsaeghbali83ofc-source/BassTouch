@@ -157,7 +157,7 @@ class BassCaptureService : Service() {
     ): Int {
         visualState.fill(0)
         val prefs = BassSettings.prefs(this)
-        val v = vibrator ?: return
+        val v = vibrator ?: return 0
         if (!prefs.getBoolean(KEY_HAPTIC, true)) {
             if (state.activeSustainBand != -1) v.cancel()
             state.activeSustainBand = -1
@@ -226,6 +226,13 @@ class BassCaptureService : Service() {
             }
         }
 
+        // Never interrupt a beat cluster already sent to the single actuator.
+        // New detections remain visible as detected-but-not-played in the visualizer.
+        if (beatCandidates.isNotEmpty() && now < state.beatUntil) {
+            sustainActive.indices.filter { sustainActive[it] }.forEach { visualState[it] = 5 }
+            return 0
+        }
+
         // Thud 2 is a dynamic multi-band mode. Every simultaneous band
         // configured as Thud 2 (or the original Thud primitive) contributes
         // one short hit; intensity is preserved per band instead of ranking
@@ -246,6 +253,7 @@ class BassCaptureService : Service() {
             val effectDuration = dynamicThuds.size * 52L
             state.beatUntil = now + effectDuration + 90L
             state.activeSustainBand = -1
+            sustainActive.indices.filter { sustainActive[it] }.forEach { if (visualState[it] == 0) visualState[it] = 5 }
             return dynamicThuds.size
         }
 
@@ -266,6 +274,7 @@ class BassCaptureService : Service() {
             val effectDuration = if (style == "triple_tap") 160L else duration
             state.beatUntil = now + effectDuration + 100L
             state.activeSustainBand = -1
+            sustainActive.indices.filter { sustainActive[it] }.forEach { if (visualState[it] == 0) visualState[it] = 5 }
             return 1
         }
 
@@ -322,7 +331,13 @@ class BassCaptureService : Service() {
                 return composition.compose()
             }
         }
-        val timings = LongArray(candidates.size * 2) { index -> if (index % 2 == 0) 0L else 25L }
+        val timings = LongArray(candidates.size * 2) { index ->
+            when {
+                index == 0 -> 0L
+                index % 2 == 0 -> 20L
+                else -> 25L
+            }
+        }
         val amplitudes = IntArray(candidates.size * 2) { index ->
             if (index % 2 == 0) 0
             else (candidates[index / 2].second * 2.55).toInt().coerceIn(1, 255)
