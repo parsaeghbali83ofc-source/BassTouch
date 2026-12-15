@@ -190,6 +190,8 @@ class SmartMelodyActivity : Activity() {
     private fun connectAndAnalyze() {
         val prefs = BassSettings.prefs(this)
         prefs.edit().putString("operation_mode", "smart_melody").putBoolean(BassCaptureService.KEY_HAPTIC, true).apply()
+        val previousKey = prefs.getString("melody_current_key", "").orEmpty()
+        if (previousKey.isNotBlank()) MelodyEngine.clearSelection(this, previousKey)
         if (BassCaptureService.isCapturing) {
             analysisLabel.text = "به دریافت صوت فعال متصل شدی؛ موسیقی را پخش کن."
             refreshAnalysis()
