@@ -143,9 +143,16 @@ class SmartBeatActivity : Activity() {
     private fun refreshButton(id: String, bpm: Int) {
         val acceptedKey = "band_" + id + "_smart_accepted"
         val accepted = BassSettings.prefs(this).getBoolean(acceptedKey, false)
+        val prefs = BassSettings.prefs(this)
+        val bandActive = prefs.getBoolean("band_" + id + "_enabled", true) &&
+            prefs.getBoolean("band_" + id + "_beat_enabled", true)
         actionButtons[id]?.apply {
-            text = if (accepted) "تقویت فعال است  •  لغو" else "تأیید و تقویت این باند"
-            isEnabled = accepted || bpm in 40..240
+            text = when {
+                accepted -> "تقویت فعال است  •  لغو"
+                !bandActive -> "ابتدا Beat این باند را در Equalizer فعال کن"
+                else -> "تأیید و تقویت این باند"
+            }
+            isEnabled = accepted || (bandActive && bpm in 40..240)
         }
     }
 
