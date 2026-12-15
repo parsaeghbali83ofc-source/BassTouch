@@ -282,9 +282,11 @@ class BassCaptureService : Service() {
             style == "heartbeat" -> VibrationEffect.createWaveform(
                 longArrayOf(0, 75, 65, 145),
                 intArrayOf(0, a, 0, (a * 0.82).toInt().coerceAtLeast(1)), -1)
-            style == "rising" -> VibrationEffect.createWaveform(
+            style == "rising" || style == "quick_rise" -> VibrationEffect.createWaveform(
                 longArrayOf(0, 35, 25, 85),
                 intArrayOf(0, (a * 0.35).toInt().coerceAtLeast(1), 0, a), -1)
+            style == "waveform" -> VibrationEffect.createWaveform(
+                longArrayOf(0, 45, 50, 45), intArrayOf(0, a, 0, (a * 0.7).toInt().coerceAtLeast(1)), -1)
             style == "soft_tap" -> VibrationEffect.createOneShot(duration, (a * 0.45).toInt().coerceAtLeast(1))
             style == "thud" -> VibrationEffect.createOneShot(duration.coerceAtLeast(65), a)
             style == "tick" || style == "click" -> VibrationEffect.createOneShot(duration.coerceAtMost(45), a)
