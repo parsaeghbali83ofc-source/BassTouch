@@ -80,8 +80,9 @@ object MelodyEngine {
             session.clear()
             session.addAll(readSession(context, key))
             previousEnergy = session.lastOrNull()?.optInt("e") ?: 0
-            sessionStartElapsed = SystemClock.elapsedRealtime()
-            sessionStartPlayback = playback.takeIf { it >= 0L } ?: -1L
+            val lastSavedAt = session.lastOrNull()?.optLong("t", 0L) ?: 0L
+            sessionStartElapsed = SystemClock.elapsedRealtime() - lastSavedAt
+            sessionStartPlayback = playback.takeIf { it >= 0L }?.minus(lastSavedAt)?.coerceAtLeast(0L) ?: -1L
             lastPlayedEventAt = -1L
             lastPlaybackPosition = -1L
             cachedPatternId = ""
@@ -130,12 +131,12 @@ object MelodyEngine {
         if (id != cachedPatternId) {
             cachedPatternId = id
             cachedPatternEvents = patterns(context, key).firstOrNull { it.id == id }?.events.orEmpty()
-            lastPlayedEventAt = -1L
-            lastPlaybackPosition = -1L
+            lastPlayedEventAt = position - 48L
+            lastPlaybackPosition = position
         }
-        if (lastPlaybackPosition >= 0L && position + 180L < lastPlaybackPosition) lastPlayedEventAt = -1L
+        if (lastPlaybackPosition >= 0L && position + 180L < lastPlaybackPosition) lastPlayedEventAt = position - 48L
         val due = cachedPatternEvents.firstOrNull {
-            it.at > lastPlayedEventAt && it.at <= position + 48L
+            it.at > maxOf(lastPlayedEventAt, position - 140L) && it.at <= position + 48L
         }
         if (due != null) {
             val intensity = prefs.getInt(BassCaptureService.KEY_INTENSITY, 65).coerceIn(0, 150)
