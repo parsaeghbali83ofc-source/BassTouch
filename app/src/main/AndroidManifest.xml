@@ -26,8 +26,21 @@
             android:name=".SmartBeatActivity"
             android:exported="false" />
         <activity
+            android:name=".SmartMelodyActivity"
+            android:exported="false" />
+        <activity
             android:name=".VisualizerActivity"
             android:exported="false" />
+
+        <service
+            android:name=".MediaAccessService"
+            android:label="BassTouch media metadata access"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".BassCaptureService"
