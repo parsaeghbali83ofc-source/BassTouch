@@ -4,10 +4,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.media.session.MediaSessionManager
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
@@ -23,286 +23,280 @@ data class MelodyPattern(
     val events: List<MelodyEvent>
 )
 
+/**
+ * Smart Melody consumes the exact five EQ values broadcast by BassCaptureService.
+ * Session frames are stored as JSON objects (not JSON strings inside a JSON array).
+ * The reader also accepts the old string-wrapped format so existing local sessions survive.
+ */
 object MelodyEngine {
     private const val STORE = "basstouch_melody_library"
     private const val LEARNING = "basstouch_learning_data"
     private var activeKey = ""
     private var previousEnergy = 0
-    private var lastPulseAt = 0L
-    private var frameCounter = 0
-    private var trackStartPosition = 0L
+    private var sessionStartElapsed = 0L
+    private var sessionStartPlayback = -1L
+    private var lastPlayedEventAt = -1L
+    private var lastPlaybackPosition = -1L
     private var cachedPatternId = ""
     private var cachedPatternEvents: List<MelodyEvent> = emptyList()
-    private var lastSelectedEventAt = -1L
-    private var lastPlaybackPosition = -1L
-    private val session = mutableListOf<String>()
+    private val session = mutableListOf<JSONObject>()
 
-    fun currentMedia(context: Context): Pair<String, String> {
-        return try {
-            val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
-            val sessions = manager.getActiveSessions(ComponentName(context, MediaAccessService::class.java))
-            val controller = sessions.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING }
-                ?: sessions.firstOrNull()
-            val metadata = controller?.metadata
-            val title = metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE).orEmpty()
-            val artist = metadata?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
-            title to artist
-        } catch (_: Exception) { "" to "" }
-    }
+    fun currentMedia(context: Context): Pair<String, String> = try {
+        val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+        val sessions = manager.getActiveSessions(ComponentName(context, MediaAccessService::class.java))
+        val controller = sessions.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING }
+            ?: sessions.firstOrNull()
+        val metadata = controller?.metadata
+        metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE).orEmpty() to
+            metadata?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
+    } catch (_: Exception) { "" to "" }
 
-    fun currentPlaybackPosition(context: Context): Long {
-        return try {
-            val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
-            val sessions = manager.getActiveSessions(ComponentName(context, MediaAccessService::class.java))
-            val state = sessions.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING }?.playbackState
-                ?: return -1L
-            val base = state.position
-            if (base < 0L) -1L else base + (SystemClock.elapsedRealtime() - state.lastPositionUpdateTime).coerceAtLeast(0L)
-        } catch (_: Exception) { -1L }
-    }
+    fun currentPlaybackPosition(context: Context): Long = try {
+        val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+        val state = manager.getActiveSessions(ComponentName(context, MediaAccessService::class.java))
+            .firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING }?.playbackState
+            ?: return -1L
+        if (state.position < 0L) -1L else
+            state.position + (SystemClock.elapsedRealtime() - state.lastPositionUpdateTime).coerceAtLeast(0L)
+    } catch (_: Exception) { -1L }
 
-    private fun trackIdentity(context: Context): Pair<String, String> {
+    private fun identity(context: Context): Pair<String, String> {
         val prefs = BassSettings.prefs(context)
         val media = currentMedia(context)
-        val manual = prefs.getString("melody_manual_title", "").orEmpty()
-        val title = media.first.ifBlank { manual.ifBlank { "جلسه بدون نام" } }
-        val artist = media.second.ifBlank { prefs.getString("melody_manual_artist", "").orEmpty() }
-        return title to artist
+        return media.first.ifBlank { prefs.getString("melody_manual_title", "").orEmpty().ifBlank { "جلسه بدون نام" } } to
+            media.second.ifBlank { prefs.getString("melody_manual_artist", "").orEmpty() }
     }
 
+    @Synchronized
     fun processFrame(context: Context, levels: IntArray, vibrator: Vibrator?, playHaptics: Boolean = true) {
         val prefs = BassSettings.prefs(context)
-        val identity = trackIdentity(context)
-        val key = (identity.first + "|" + identity.second).lowercase().hashCode().toUInt().toString(16)
-        prefs.edit().putString("melody_current_title", identity.first)
-            .putString("melody_current_artist", identity.second).putString("melody_current_key", key).apply()
+        val name = identity(context)
+        val key = (name.first + "|" + name.second).lowercase().hashCode().toUInt().toString(16)
+        val playback = currentPlaybackPosition(context)
         if (key != activeKey) {
             persistSession(context)
             activeKey = key
             session.clear()
-            trackStartPosition = prefs.getLong("session_start_$key", currentPlaybackPosition(context).coerceAtLeast(0L))
-            prefs.edit().putLong("session_start_$key", trackStartPosition).apply()
+            session.addAll(readSession(context, key))
+            previousEnergy = session.lastOrNull()?.optInt("e") ?: 0
+            sessionStartElapsed = SystemClock.elapsedRealtime()
+            sessionStartPlayback = playback.takeIf { it >= 0L } ?: -1L
+            lastPlayedEventAt = -1L
+            lastPlaybackPosition = -1L
             cachedPatternId = ""
             cachedPatternEvents = emptyList()
-            lastSelectedEventAt = -1L
-            lastPlaybackPosition = -1L
-            val saved = prefs.getString("session_$key", "[]") ?: "[]"
-            try { val arr = JSONArray(saved); for (i in 0 until arr.length()) session.add(arr.getString(i)) } catch (_: Exception) {}
-            previousEnergy = 0
-            lastPulseAt = 0L
         }
-        val energy = if (levels.isEmpty()) 0 else
-            ((levels.getOrElse(0) { 0 } * 1.35 + levels.getOrElse(1) { 0 } * 1.15 +
-                levels.getOrElse(2) { 0 } + levels.getOrElse(3) { 0 } * 0.8 +
-                levels.getOrElse(4) { 0 } * 0.65) / 4.95).toInt().coerceIn(0, 100)
+        prefs.edit()
+            .putString("melody_current_title", name.first)
+            .putString("melody_current_artist", name.second)
+            .putString("melody_current_key", key)
+            .apply()
+
+        val safeBands = IntArray(5) { i -> levels.getOrElse(i) { 0 }.coerceIn(0, 100) }
+        val energy = ((safeBands[0] * 1.35 + safeBands[1] * 1.15 +
+            safeBands[2] + safeBands[3] * 0.8 + safeBands[4] * 0.65) / 4.95)
+            .toInt().coerceIn(0, 100)
         val delta = energy - previousEnergy
-        val now = System.currentTimeMillis()
-        val adaptation = prefs.getInt("melody_adaptation", 60).coerceIn(0, 100) / 100.0
-        val threshold = (12 - adaptation * 5).toInt()
-        val bandSnapshot = JSONArray()
-        levels.forEach { bandSnapshot.put(it.coerceIn(0, 100)) }
-        val record = JSONObject().put("e", energy).put("d", delta)
-            .put("b", levels.getOrElse(0) { 0 }).put("h", levels.getOrElse(4) { 0 })
-            .put("bands", bandSnapshot)
-        session.add(record.toString())
+        val elapsed = (SystemClock.elapsedRealtime() - sessionStartElapsed).coerceAtLeast(0L)
+        val relativePosition = if (playback >= 0L && sessionStartPlayback >= 0L)
+            (playback - sessionStartPlayback).coerceAtLeast(0L) else elapsed
+        val bandsJson = JSONArray()
+        safeBands.forEach { bandsJson.put(it) }
+        session.add(JSONObject()
+            .put("t", relativePosition)
+            .put("e", energy)
+            .put("d", delta)
+            .put("b", safeBands[0])
+            .put("h", safeBands[4])
+            .put("bands", bandsJson))
         if (session.size > 12000) session.removeAt(0)
-        frameCounter++
-        if (frameCounter % 8 == 0) persistSession(context)
-
-        if (playHaptics && prefs.getString("operation_mode", "smart_beat") != "smart_melody" &&
-            prefs.getBoolean(BassCaptureService.KEY_HAPTIC, true) && vibrator != null) {
-            val activeId = prefs.getString("active_pattern_$key", "").orEmpty()
-            val playbackPosition = currentPlaybackPosition(context)
-            if (activeId.isNotBlank() && playbackPosition >= 0L) {
-                if (activeId != cachedPatternId) {
-                    cachedPatternId = activeId
-                    cachedPatternEvents = patterns(context, key).firstOrNull { it.id == activeId }?.events ?: emptyList()
-                    lastSelectedEventAt = -1L
-                }
-                if (lastPlaybackPosition >= 0L && playbackPosition + 180L < lastPlaybackPosition) lastSelectedEventAt = -1L
-                val due = cachedPatternEvents.firstOrNull { it.at > lastSelectedEventAt && it.at in (playbackPosition - 85L)..(playbackPosition + 65L) }
-                if (due != null) {
-                    val intensity = prefs.getInt(BassCaptureService.KEY_INTENSITY, 65).coerceIn(0, 150)
-                    try {
-                        vibrator.cancel()
-                        vibrator.vibrate(VibrationEffect.createOneShot(due.duration.toLong(),
-                            (due.strength * intensity / 65.0 * 2.55).toInt().coerceIn(1, 255)))
-                        lastSelectedEventAt = due.at
-                    } catch (_: Exception) {}
-                }
-                lastPlaybackPosition = playbackPosition
-            } else {
-                val onset = delta >= threshold
-                val silenceFloor = (8 - adaptation * 3).toInt()
-                if (energy >= silenceFloor && now - lastPulseAt >= 105L) {
-                    val strength = (energy * (0.50 + adaptation * 0.35)).toInt().coerceIn(12, 100)
-                    val duration = when {
-                        onset && energy > 42 -> 28
-                        onset -> 20
-                        energy > 58 -> 92
-                        energy > 30 && now - lastPulseAt > 250L -> 52
-                        else -> 0
-                    }
-                    if (duration > 0) {
-                        try {
-                            vibrator.cancel()
-                            vibrator.vibrate(VibrationEffect.createOneShot(duration.toLong(),
-                                (strength * prefs.getInt(BassCaptureService.KEY_INTENSITY, 65) / 65.0 * 2.55).toInt().coerceIn(1, 255)))
-                            lastPulseAt = now
-                        } catch (_: Exception) {}
-                    }
-                }
-            }
-        }
         previousEnergy = energy
+
+        // Persist frequently enough that the studio's live counters do not lag.
+        if (session.size % 4 == 0) persistSession(context)
+
+        val mode = prefs.getString("operation_mode", "smart_beat")
+        if (playHaptics && mode == "smart_melody" &&
+            prefs.getBoolean(BassCaptureService.KEY_HAPTIC, true) && vibrator != null) {
+            playSelectedAtPosition(context, key, relativePosition, vibrator)
+        }
     }
 
-    @Synchronized fun persistSession(context: Context) {
+    private fun playSelectedAtPosition(context: Context, key: String, position: Long, vibrator: Vibrator) {
+        val prefs = BassSettings.prefs(context)
+        val id = prefs.getString("active_pattern_$key", "").orEmpty()
+        if (id.isBlank()) return // No vibration until the user selects a generated pattern.
+        if (id != cachedPatternId) {
+            cachedPatternId = id
+            cachedPatternEvents = patterns(context, key).firstOrNull { it.id == id }?.events.orEmpty()
+            lastPlayedEventAt = -1L
+            lastPlaybackPosition = -1L
+        }
+        if (lastPlaybackPosition >= 0L && position + 180L < lastPlaybackPosition) lastPlayedEventAt = -1L
+        val due = cachedPatternEvents.firstOrNull {
+            it.at > lastPlayedEventAt && it.at <= position + 48L
+        }
+        if (due != null) {
+            val intensity = prefs.getInt(BassCaptureService.KEY_INTENSITY, 65).coerceIn(0, 150)
+            try {
+                vibrator.cancel()
+                vibrator.vibrate(VibrationEffect.createOneShot(
+                    due.duration.toLong().coerceIn(10L, 250L),
+                    (due.strength * intensity / 65.0 * 2.55).toInt().coerceIn(1, 255)
+                ))
+                lastPlayedEventAt = due.at
+            } catch (_: Exception) {}
+        }
+        lastPlaybackPosition = position
+    }
+
+    @Synchronized
+    fun persistSession(context: Context) {
         if (activeKey.isBlank() || session.isEmpty()) return
-        val arr = JSONArray()
-        session.forEach { arr.put(it) }
+        val array = JSONArray()
+        session.forEach { array.put(it) }
+        val value = array.toString()
         context.getSharedPreferences(LEARNING, Context.MODE_PRIVATE).edit()
-            .putString("session_$activeKey", arr.toString()).apply()
-        // Keep a mirrored pointer in the settings store for the studio UI.
-        BassSettings.prefs(context).edit().putString("session_$activeKey", arr.toString()).apply()
+            .putString("session_$activeKey", value).apply()
+        BassSettings.prefs(context).edit().putString("session_$activeKey", value).apply()
     }
 
-    fun analysisFrameCount(context: Context): Int {
+    private fun readSession(context: Context, key: String): List<JSONObject> {
         val prefs = BassSettings.prefs(context)
-        val key = prefs.getString("melody_current_key", "").orEmpty()
-        val raw = prefs.getString("session_$key", "[]") ?: "[]"
-        return try { JSONArray(raw).length() } catch (_: Exception) { 0 }
+        val raw = prefs.getString("session_$key", null)
+            ?: context.getSharedPreferences(LEARNING, Context.MODE_PRIVATE).getString("session_$key", "[]")
+            ?: "[]"
+        val array = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+        val result = mutableListOf<JSONObject>()
+        for (i in 0 until array.length()) {
+            val item = array.opt(i)
+            val frame = when (item) {
+                is JSONObject -> item
+                is String -> try { JSONObject(item) } catch (_: Exception) { null }
+                else -> null
+            }
+            if (frame != null) result.add(frame)
+        }
+        return result
     }
 
-    fun latestBandSummary(context: Context): String {
-        val prefs = BassSettings.prefs(context)
-        val key = prefs.getString("melody_current_key", "").orEmpty()
-        val raw = prefs.getString("session_$key", "[]") ?: "[]"
-        val frames = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
-        if (frames.length() == 0) return "EQ: —"
-        val last = try { frames.getJSONObject(frames.length() - 1) } catch (_: Exception) { return "EQ: —" }
-        val bands = last.optJSONArray("bands") ?: return "EQ: در انتظار فریم جدید"
+    private fun currentFrames(context: Context): List<JSONObject> {
+        val key = BassSettings.prefs(context).getString("melody_current_key", "").orEmpty()
+        if (key.isBlank()) return emptyList()
+        return if (key == activeKey && session.isNotEmpty()) session.toList() else readSession(context, key)
+    }
+
+    fun analysisFrameCount(context: Context): Int = synchronized(this) { currentFrames(context).size }
+
+    fun analysisActiveFrameCount(context: Context): Int = synchronized(this) {
+        currentFrames(context).count { it.optInt("e") >= 3 }
+    }
+
+    fun latestBandSummary(context: Context): String = synchronized(this) {
+        val last = currentFrames(context).lastOrNull() ?: return@synchronized "EQ: —"
+        val bands = last.optJSONArray("bands") ?: return@synchronized "EQ: داده باند موجود نیست"
         val names = listOf("Sub", "Bass", "Low-mid", "High-mid", "High")
-        return names.mapIndexed { i, name -> "$name ${bands.optInt(i)}" }.joinToString(" • ")
+        names.mapIndexed { i, name -> "$name ${bands.optInt(i)}" }.joinToString(" • ")
     }
 
-    fun analysisActiveFrameCount(context: Context): Int {
-        val prefs = BassSettings.prefs(context)
-        val key = prefs.getString("melody_current_key", "").orEmpty()
-        val raw = prefs.getString("session_$key", "[]") ?: "[]"
-        val frames = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
-        var active = 0
-        for (i in 0 until frames.length()) {
-            val energy = try { frames.getJSONObject(i).optInt("e") } catch (_: Exception) { 0 }
-            if (energy >= 3) active++
-        }
-        return active
+    fun generationDiagnostics(context: Context): String = synchronized(this) {
+        val frames = currentFrames(context)
+        val peak = frames.maxOfOrNull { it.optInt("e") } ?: 0
+        val active = frames.count { it.optInt("e") >= 3 }
+        val bass = frames.maxOfOrNull { it.optInt("b") } ?: 0
+        val high = frames.maxOfOrNull { it.optInt("h") } ?: 0
+        val events = extractEvents(frames)
+        "فریم: ${frames.size} • انرژی اوج: $peak • فریم فعال: $active • بیس/زیر: $bass/$high • رویداد: ${events.size}"
     }
 
-    fun generationDiagnostics(context: Context): String {
-        val prefs = BassSettings.prefs(context)
-        val key = prefs.getString("melody_current_key", "").orEmpty()
-        val raw = prefs.getString("session_$key", "[]") ?: "[]"
-        val frames = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
-        var peak = 0
-        var sum = 0L
-        var active = 0
-        var peakBass = 0
-        var peakHigh = 0
-        for (i in 0 until frames.length()) {
-            val f = try { frames.getJSONObject(i) } catch (_: Exception) { continue }
-            val e = f.optInt("e")
-            peak = maxOf(peak, e)
-            sum += e
-            if (e > 0) active++
-            peakBass = maxOf(peakBass, f.optInt("b"))
-            peakHigh = maxOf(peakHigh, f.optInt("h"))
-        }
-        val events = extractEvents(frames, prefs.getInt("melody_adaptation", 60), prefs.getLong("session_start_$key", 0L)).size
-        val average = if (frames.length() > 0) sum / frames.length() else 0
-        return "فریم: ${frames.length()} • انرژی اوج: $peak • میانگین: $average • فریم فعال: $active • بیس/زیر: $peakBass/$peakHigh • رویداد: $events"
-    }
-
+    @Synchronized
     fun generateCandidates(context: Context): Int {
-        val prefs = BassSettings.prefs(context)
-        val key = prefs.getString("melody_current_key", "").orEmpty()
+        val key = BassSettings.prefs(context).getString("melody_current_key", "").orEmpty()
         if (key.isBlank()) return 0
-        val raw = prefs.getString("session_$key", "[]") ?: "[]"
-        val frames = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
-        if (frames.length() < 5) return 0
-        val base = extractEvents(frames, prefs.getInt("melody_adaptation", 60), prefs.getLong("session_start_$key", 0L))
-        if (base.isEmpty()) return 0
+        val frames = currentFrames(context)
+        if (frames.size < 5) return 0
+        val events = extractEvents(frames)
+        if (events.isEmpty()) return 0
+
         val library = readLibrary(context)
-        val list = library.optJSONArray(key) ?: JSONArray()
-        val generation = 1
-        list.put(patternJson("A", null, generation, base))
-        list.put(patternJson("B", null, generation, transform(base, 1.12, 0.92, "B")))
-        list.put(patternJson("C", null, generation, transform(base, 0.86, 1.08, "C")))
-        library.put(key, list)
+        val existing = library.optJSONArray(key) ?: JSONArray()
+        val retained = JSONArray()
+        for (i in 0 until existing.length()) {
+            val item = existing.optJSONObject(i) ?: continue
+            if (item.optBoolean("approved") || item.optInt("generation", 1) > 1) retained.put(item)
+        }
+        retained.put(patternJson("A", null, 1, events))
+        retained.put(patternJson("B", null, 1, transform(events, 1.12, 0.92)))
+        retained.put(patternJson("C", null, 1, transform(events, 0.86, 1.08)))
+        library.put(key, retained)
         writeLibrary(context, library)
         return 3
     }
 
-    private fun extractEvents(frames: JSONArray, adaptation: Int, startAt: Long): List<MelodyEvent> {
+    private fun extractEvents(frames: List<JSONObject>): List<MelodyEvent> {
+        if (frames.isEmpty()) return emptyList()
+        val peak = frames.maxOfOrNull { it.optInt("e") } ?: 0
+        if (peak < 3) return emptyList()
+        val floor = maxOf(2, minOf(12, (peak * 0.16).toInt()))
         val events = mutableListOf<MelodyEvent>()
+        var lastAt = -1000L
         var previous = 0
-        val step = 93L
-        var peakEnergy = 0
-        for (i in 0 until frames.length()) {
-            peakEnergy = maxOf(peakEnergy, try { frames.getJSONObject(i).optInt("e") } catch (_: Exception) { 0 })
-        }
-        // Do not reject a valid but quiet recording just because its absolute
-        // energy sits below the fixed silence floor.
-        if (peakEnergy < 4) return emptyList()
-        val fixedSilence = 9 - adaptation / 20
-        val silenceFloor = minOf(fixedSilence, maxOf(3, (peakEnergy * 0.14).toInt()))
-        for (i in 0 until frames.length()) {
-            val frame = try { frames.getJSONObject(i) } catch (_: Exception) { continue }
-            val energy = frame.optInt("e")
+        for (frame in frames) {
+            val energy = frame.optInt("e").coerceIn(0, 100)
             val delta = frame.optInt("d")
             val bass = frame.optInt("b")
             val high = frame.optInt("h")
-            if (energy < silenceFloor) { previous = energy; continue }
+            val at = frame.optLong("t", events.size * 93L).coerceAtLeast(0L)
+            if (energy < floor) { previous = energy; continue }
+            if (at - lastAt < 68L) { previous = energy; continue }
             val kind = when {
-                delta > 9 -> "short"
-                energy > 58 && energy >= previous - 2 -> "long"
-                energy > 28 -> "staccato"
-                else -> "short"
+                delta >= 7 && energy >= peak * 0.35 -> "accent"
+                energy >= peak * 0.72 -> "long"
+                energy >= peak * 0.38 -> "staccato"
+                else -> "soft"
             }
-            val duration = when (kind) { "long" -> 110; "staccato" -> 42; else -> 22 }
-            val strength = (energy * 0.68 + bass * 0.18 + high * 0.14).toInt().coerceIn(12, 100)
-            if (events.isEmpty() || startAt + i * step - events.last().at >= 70L) {
-                events.add(MelodyEvent(startAt + i * step, duration, strength, kind))
-            }
+            val duration = when (kind) { "long" -> 105; "accent" -> 68; "staccato" -> 42; else -> 24 }
+            val strength = (energy * 0.68 + bass * 0.20 + high * 0.12).toInt().coerceIn(10, 100)
+            events.add(MelodyEvent(at, duration, strength, kind))
+            lastAt = at
             previous = energy
         }
         return events.take(900)
     }
 
-    private fun transform(source: List<MelodyEvent>, strengthFactor: Double, durationFactor: Double, suffix: String): List<MelodyEvent> =
-        source.map { it.copy(duration = (it.duration * durationFactor).toInt().coerceIn(15, 180),
-            strength = (it.strength * strengthFactor).toInt().coerceIn(8, 100)) }
+    private fun transform(source: List<MelodyEvent>, strengthFactor: Double, durationFactor: Double): List<MelodyEvent> =
+        source.map { it.copy(
+            duration = (it.duration * durationFactor).toInt().coerceIn(15, 180),
+            strength = (it.strength * strengthFactor).toInt().coerceIn(8, 100)
+        ) }
 
+    @Synchronized
     fun approveAndEvolve(context: Context, key: String, id: String): Int {
         val library = readLibrary(context)
         val list = library.optJSONArray(key) ?: return 0
-        var selected: JSONObject? = null
+        var chosen: JSONObject? = null
         for (i in 0 until list.length()) {
             val item = list.optJSONObject(i) ?: continue
-            if (item.optString("id") == id) { item.put("approved", true); selected = item }
-            else item.put("approved", false).put("selected", false)
+            val selected = item.optString("id") == id
+            item.put("selected", selected)
+            if (selected) {
+                item.put("approved", true)
+                chosen = item
+            }
         }
-        val parent = selected ?: return 0
-        parent.put("selected", true)
+        val parent = chosen ?: return 0
         BassSettings.prefs(context).edit().putString("active_pattern_$key", id).apply()
-        val events = readEvents(parent)
-        val generation = parent.optInt("generation", 1) + 1
-        list.put(patternJson("قوی‌تر", id, generation, transform(events, 1.20, 1.10, "strong")))
-        list.put(patternJson("ملایم‌تر", id, generation, transform(events, 0.82, 0.88, "soft")))
+        val alreadyEvolved = (0 until list.length()).any {
+            list.optJSONObject(it)?.optString("parent") == id
+        }
+        if (!alreadyEvolved) {
+            val events = readEvents(parent)
+            val generation = parent.optInt("generation", 1) + 1
+            list.put(patternJson("قوی‌تر", id, generation, transform(events, 1.20, 1.10)))
+            list.put(patternJson("ملایم‌تر", id, generation, transform(events, 0.82, 0.88)))
+        }
         library.put(key, list)
         writeLibrary(context, library)
-        context.getSharedPreferences(LEARNING, Context.MODE_PRIVATE).edit()
-            .putString("last_approved_$key", id).putInt("last_generation_$key", generation).apply()
         return 2
     }
 
@@ -310,11 +304,16 @@ object MelodyEngine {
         val list = readLibrary(context).optJSONArray(key) ?: return emptyList()
         return (0 until list.length()).mapNotNull { i ->
             val item = list.optJSONObject(i) ?: return@mapNotNull null
-            MelodyPattern(item.optString("id"), item.optString("name"), item.optString("parent").ifBlank { null },
-                item.optInt("generation", 1), item.optBoolean("approved"), item.optBoolean("selected"), readEvents(item))
+            MelodyPattern(
+                item.optString("id"), item.optString("name"),
+                item.optString("parent").ifBlank { null },
+                item.optInt("generation", 1), item.optBoolean("approved"),
+                item.optBoolean("selected"), readEvents(item)
+            )
         }
     }
 
+    @Synchronized
     fun selectPattern(context: Context, key: String, id: String) {
         val library = readLibrary(context)
         val list = library.optJSONArray(key) ?: return
@@ -322,18 +321,22 @@ object MelodyEngine {
             val item = list.optJSONObject(i) ?: continue
             item.put("selected", item.optString("id") == id)
         }
+        library.put(key, list)
         writeLibrary(context, library)
         BassSettings.prefs(context).edit().putString("active_pattern_$key", id).apply()
+        cachedPatternId = ""
+        lastPlayedEventAt = -1L
     }
 
+    @Synchronized
     fun deletePattern(context: Context, key: String, id: String) {
-        val library = readLibrary(context)
-        val old = library.optJSONArray(key) ?: return
+        val old = readLibrary(context).optJSONArray(key) ?: return
         val next = JSONArray()
         for (i in 0 until old.length()) {
             val item = old.optJSONObject(i) ?: continue
             if (item.optString("id") != id) next.put(item)
         }
+        val library = readLibrary(context)
         library.put(key, next)
         writeLibrary(context, library)
         if (BassSettings.prefs(context).getString("active_pattern_$key", "") == id) {
@@ -361,11 +364,11 @@ object MelodyEngine {
         val timings = mutableListOf<Long>()
         val amplitudes = mutableListOf<Int>()
         var cursor = 0L
-        events.forEach { event ->
+        for (event in events) {
             val at = (event.at - start).coerceAtLeast(cursor)
             val gap = at - cursor
-            if (gap > 0) { timings.add(gap); amplitudes.add(0) }
-            timings.add(event.duration.toLong())
+            if (gap > 0L) { timings.add(gap); amplitudes.add(0) }
+            timings.add(event.duration.toLong().coerceIn(10L, 250L))
             amplitudes.add((event.strength * 2.55).toInt().coerceIn(1, 255))
             cursor = at + event.duration
         }
@@ -376,24 +379,33 @@ object MelodyEngine {
     }
 
     private fun patternJson(name: String, parent: String?, generation: Int, events: List<MelodyEvent>): JSONObject {
-        val id = "m" + System.currentTimeMillis().toString() + (0..999).random().toString()
         val array = JSONArray()
-        events.forEach { array.put(JSONObject().put("at", it.at).put("duration", it.duration).put("strength", it.strength).put("kind", it.kind)) }
-        return JSONObject().put("id", id).put("name", name).put("parent", parent ?: "")
-            .put("generation", generation).put("approved", false).put("selected", false).put("events", array)
+        events.forEach { array.put(JSONObject()
+            .put("at", it.at).put("duration", it.duration)
+            .put("strength", it.strength).put("kind", it.kind)) }
+        return JSONObject()
+            .put("id", "m${System.currentTimeMillis()}${(0..999).random()}")
+            .put("name", name).put("parent", parent ?: "")
+            .put("generation", generation).put("approved", false)
+            .put("selected", false).put("events", array)
     }
 
     private fun readEvents(item: JSONObject): List<MelodyEvent> {
-        val arr = item.optJSONArray("events") ?: JSONArray()
-        return (0 until arr.length()).mapNotNull { i ->
-            val e = arr.optJSONObject(i) ?: return@mapNotNull null
-            MelodyEvent(e.optLong("at"), e.optInt("duration"), e.optInt("strength"), e.optString("kind"))
+        val array = item.optJSONArray("events") ?: JSONArray()
+        return (0 until array.length()).mapNotNull { i ->
+            val event = array.optJSONObject(i) ?: return@mapNotNull null
+            MelodyEvent(event.optLong("at"), event.optInt("duration"),
+                event.optInt("strength"), event.optString("kind"))
         }
     }
+
     private fun readLibrary(context: Context): JSONObject = try {
-        JSONObject(context.getSharedPreferences(STORE, Context.MODE_PRIVATE).getString("library", "{}") ?: "{}")
+        JSONObject(context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+            .getString("library", "{}") ?: "{}")
     } catch (_: Exception) { JSONObject() }
+
     private fun writeLibrary(context: Context, library: JSONObject) {
-        context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().putString("library", library.toString()).apply()
+        context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+            .edit().putString("library", library.toString()).apply()
     }
 }
