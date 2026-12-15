@@ -177,7 +177,10 @@ object MelodyEngine {
                 is String -> try { JSONObject(item) } catch (_: Exception) { null }
                 else -> null
             }
-            if (frame != null) result.add(frame)
+            if (frame != null) {
+                if (!frame.has("t")) frame.put("t", i * 93L)
+                result.add(frame)
+            }
         }
         return result
     }
@@ -328,6 +331,24 @@ object MelodyEngine {
         BassSettings.prefs(context).edit().putString("active_pattern_$key", id).apply()
         cachedPatternId = ""
         lastPlayedEventAt = -1L
+    }
+
+    @Synchronized
+    fun clearSelection(context: Context, key: String) {
+        if (key.isBlank()) return
+        val library = readLibrary(context)
+        val list = library.optJSONArray(key) ?: JSONArray()
+        for (i in 0 until list.length()) {
+            list.optJSONObject(i)?.put("selected", false)
+        }
+        library.put(key, list)
+        writeLibrary(context, library)
+        BassSettings.prefs(context).edit().remove("active_pattern_$key").apply()
+        cachedPatternId = ""
+        cachedPatternEvents = emptyList()
+        lastPlayedEventAt = -1L
+        lastPlaybackPosition = -1L
+        stopPlayback(context)
     }
 
     @Synchronized
