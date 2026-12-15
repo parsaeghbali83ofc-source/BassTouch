@@ -99,8 +99,11 @@ object MelodyEngine {
         val now = System.currentTimeMillis()
         val adaptation = prefs.getInt("melody_adaptation", 60).coerceIn(0, 100) / 100.0
         val threshold = (12 - adaptation * 5).toInt()
+        val bandSnapshot = JSONArray()
+        levels.forEach { bandSnapshot.put(it.coerceIn(0, 100)) }
         val record = JSONObject().put("e", energy).put("d", delta)
             .put("b", levels.getOrElse(0) { 0 }).put("h", levels.getOrElse(4) { 0 })
+            .put("bands", bandSnapshot)
         session.add(record.toString())
         if (session.size > 12000) session.removeAt(0)
         frameCounter++
@@ -169,6 +172,18 @@ object MelodyEngine {
         val key = prefs.getString("melody_current_key", "").orEmpty()
         val raw = prefs.getString("session_$key", "[]") ?: "[]"
         return try { JSONArray(raw).length() } catch (_: Exception) { 0 }
+    }
+
+    fun latestBandSummary(context: Context): String {
+        val prefs = BassSettings.prefs(context)
+        val key = prefs.getString("melody_current_key", "").orEmpty()
+        val raw = prefs.getString("session_$key", "[]") ?: "[]"
+        val frames = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+        if (frames.length() == 0) return "EQ: —"
+        val last = try { frames.getJSONObject(frames.length() - 1) } catch (_: Exception) { return "EQ: —" }
+        val bands = last.optJSONArray("bands") ?: return "EQ: در انتظار فریم جدید"
+        val names = listOf("Sub", "Bass", "Low-mid", "High-mid", "High")
+        return names.mapIndexed { i, name -> "$name ${bands.optInt(i)}" }.joinToString(" • ")
     }
 
     fun analysisActiveFrameCount(context: Context): Int {
