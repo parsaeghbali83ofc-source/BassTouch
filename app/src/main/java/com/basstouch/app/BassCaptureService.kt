@@ -610,7 +610,7 @@ private object BassFft {
             len = len shl 1
         }
         val baseLevels = BassSettings.profiles.map { band ->
-            val first = ceil(BassSettings.low(prefs, band).toDouble() / n * n / sampleRate).toInt().coerceAtLeast(1)
+            val first = ceil(BassSettings.low(prefs, band).toDouble() * n / sampleRate).toInt().coerceAtLeast(1)
             val last = floor(BassSettings.high(prefs, band).toDouble() * n / sampleRate).toInt().coerceAtMost(n / 2 - 1)
             if (last < first) return@map 0.0
             var energy = 0.0; var bins = 0
