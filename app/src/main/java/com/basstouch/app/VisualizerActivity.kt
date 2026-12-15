@@ -317,7 +317,7 @@ private class BandGraphView(
                 val isPlayed = state == 4
                 if (activeContinuous == null || activeContinuous?.played != isPlayed) {
                     activeContinuous?.ongoing = false
-                    activeContinuous = HapticMark(0, frameMs, isPlayed, true)
+                    activeContinuous = HapticMark(0, frameMs, isPlayed, false, true)
                     marks.add(activeContinuous!!)
                 } else {
                     activeContinuous?.durationMs = (activeContinuous?.durationMs ?: 0L) + frameMs
