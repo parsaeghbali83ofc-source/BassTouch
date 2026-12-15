@@ -225,8 +225,10 @@ class SmartMelodyActivity : Activity() {
         val frames = MelodyEngine.analysisFrameCount(this)
         val active = MelodyEngine.analysisActiveFrameCount(this)
         val captureState = if (BassCaptureService.isCapturing) "دریافت متصل" else "دریافت قطع است"
-        analysisLabel.text = "$captureState • کل فریم‌ها: $frames • فریم‌های دارای سیگنال: $active"
-        generateButton.isEnabled = active >= 8
+        analysisLabel.text = "$captureState • کل فریم‌ها: $frames • فریم‌های دارای سیگنال: $active\n${MelodyEngine.latestBandSummary(this)}"
+        // Keep generation available once frames exist so a failed signal detector
+        // can still report diagnostics instead of leaving the only test action greyed out.
+        generateButton.isEnabled = frames >= 5
         generateButton.alpha = if (generateButton.isEnabled) 1f else 0.55f
     }
 
