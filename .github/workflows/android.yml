@@ -1,9 +1,9 @@
 name: Build BassTouch APK
-# v0.5 refined haptic patterns
+# v0.6 visualizer and dynamic Thud 2
 
 on:
   push:
-    branches: [ "main", "v0.2-manual-controls", "v0.3-beat-detection", "v0.4-dual-haptics", "v0.5-refined-patterns" ]
+    branches: [ "main", "v0.2-manual-controls", "v0.3-beat-detection", "v0.4-dual-haptics", "v0.5-refined-patterns", "v0.6-visualizer-dynamic-thud" ]
   workflow_dispatch:
 
 permissions:
