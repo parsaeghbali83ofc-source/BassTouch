@@ -53,7 +53,7 @@ class VisualizerActivity : Activity() {
                     durations.getOrNull(index) ?: 0L,
                     frameMs
                 )
-                if (state == 1 || state == 2 || state == 4 || state == 6) played++
+                if (state == 1 || state == 2 || state == 4 || state == 6 || state == 7) played++
                 if (state == 3 || state == 5) mutedCount++
             }
             output.text = when {
