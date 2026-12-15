@@ -47,6 +47,8 @@ class BassCaptureService : Service() {
         private const val CHANNEL_ID = "basstouch_capture"
         private const val NOTIFICATION_ID = 73
         private const val SAMPLE_RATE = 44100
+        @Volatile var isCapturing: Boolean = false
+            private set
     }
     @Volatile private var running = false
     private var captureThread: Thread? = null
@@ -99,6 +101,7 @@ class BassCaptureService : Service() {
         vibrator = if (Build.VERSION.SDK_INT >= 31) (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
         else { @Suppress("DEPRECATION") getSystemService(VIBRATOR_SERVICE) as Vibrator }
         running = true
+        isCapturing = true
         record.startRecording()
         captureThread = Thread {
             val samples = ShortArray(fftSize)
@@ -533,6 +536,7 @@ class BassCaptureService : Service() {
     private fun stopCapture() {
         try { MelodyEngine.persistSession(this) } catch (_: Exception) {}
         running = false
+        isCapturing = false
         try { audioRecord?.stop() } catch (_: Exception) {}
         try { captureThread?.join(500) } catch (_: Exception) {}
         captureThread = null
