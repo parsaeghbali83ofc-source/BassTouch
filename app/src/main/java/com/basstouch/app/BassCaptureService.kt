@@ -255,7 +255,7 @@ class BassCaptureService : Service() {
 
             // Beat detector from v0.3, independently armed for every band.
             val smartAccepted = prefs.getString("operation_mode", "smart_beat") == "smart_beat" && prefs.getBoolean("band_${band.id}_smart_accepted", false)
-            val smartGain = prefs.getInt("band_${band.id}_smart_gain", 100).coerceIn(50, 200) / 100.0
+            val smartGain = if (smartAccepted) prefs.getInt("band_${band.id}_smart_gain", 100).coerceIn(50, 200) / 100.0 else 1.0
             val baseThreshold = BassSettings.threshold(prefs, band.id).toDouble() * if (smartAccepted) 0.78 else 1.0
             val baseSensitivity = prefs.getInt("band_${band.id}_beat_sensitivity", 7).coerceIn(1, 40).toDouble() * if (smartAccepted) 0.72 else 1.0
             val smartBpm = prefs.getInt("band_${band.id}_smart_bpm", 0).coerceIn(40, 240)
@@ -414,9 +414,9 @@ class BassCaptureService : Service() {
 
         if (state.activeSustainBand != sustained) {
             val band = BassSettings.profiles[sustained]
-            val smartSustain = prefs.getBoolean("band_${band.id}_smart_accepted", false)
+            val smartSustain = prefs.getString("operation_mode", "smart_beat") == "smart_beat" && prefs.getBoolean("band_${band.id}_smart_accepted", false)
             val bandIntensity = BassSettings.sustainIntensity(prefs, band.id).coerceIn(0, 150) * if (smartSustain) 1.15 else 1.0
-            val smartGain = prefs.getInt("band_${band.id}_smart_gain", 100).coerceIn(50, 200) / 100.0
+            val smartGain = if (smartSustain) prefs.getInt("band_${band.id}_smart_gain", 100).coerceIn(50, 200) / 100.0 else 1.0
             val strength = (levels[sustained] * globalIntensity / 100.0 * bandIntensity / 100.0 * smartGain)
                 .toInt().coerceIn(0, 100)
             if (strength <= 0) {
