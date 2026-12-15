@@ -56,7 +56,7 @@ class VisualizerActivity : Activity() {
                 }
             }
             output.text = when {
-                activeBeats > 1 -> "DYNAMIC THUD 2  •  $activeBeats HITS"
+                merged > 1 && activeBeats > 1 -> "DYNAMIC THUD 2  •  $activeBeats HITS"
                 activeBeats == 1 -> "BEAT OUTPUT  •  1 HIT"
                 sustainCount > 0 -> "SUSTAIN OUTPUT  •  $sustainCount BAND(S)"
                 else -> "OUTPUT IDLE"
@@ -145,7 +145,8 @@ class VisualizerActivity : Activity() {
                 typeface = Typeface.DEFAULT_BOLD
             }, LinearLayout.LayoutParams(0, -2, 1f))
             header.addView(TextView(this).apply {
-                text = "${band.defaultLow}–${band.defaultHigh} Hz"
+                val prefs = BassSettings.prefs(this@VisualizerActivity)
+                text = "${BassSettings.low(prefs, band)}–${BassSettings.high(prefs, band)} Hz"
                 textSize = 11f
                 setTextColor(muted)
             })
