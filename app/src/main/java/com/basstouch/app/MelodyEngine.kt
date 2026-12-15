@@ -119,6 +119,8 @@ object MelodyEngine {
         val key = (name.first + "|" + name.second).lowercase().hashCode().toUInt().toString(16)
         val playback = currentPlaybackPosition(context)
         if (key != activeKey) {
+            if (playbackPatternId.isNotBlank() && selfHealingObserved > 0)
+                saveSelfHealingReport(context, playbackPatternId)
             persistSession(context)
             activeKey = key
             session.clear()
@@ -258,6 +260,7 @@ object MelodyEngine {
         if (selfHealingObserved % 3 == 0) saveSelfHealingReport(context, playbackPatternId)
     }
 
+    @Synchronized
     fun selfHealingReport(context: Context, patternId: String): SelfHealingReport {
         if (patternId.isBlank()) return SelfHealingReport(null, 0, 0, 0, 0L, 0L)
         if (patternId == playbackPatternId) return buildSelfHealingReport()
@@ -878,6 +881,8 @@ object MelodyEngine {
     }
 
     fun stopPlayback(context: Context) {
+        if (playbackPatternId.isNotBlank() && selfHealingObserved > 0)
+            saveSelfHealingReport(context, playbackPatternId)
         stopPlaybackScheduler()
         try { getPlaybackVibrator(context).cancel() } catch (_: Exception) {}
     }
