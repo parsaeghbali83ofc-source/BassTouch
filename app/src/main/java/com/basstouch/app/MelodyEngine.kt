@@ -228,33 +228,51 @@ object MelodyEngine {
         val effectiveCycle = (baseCycle * tempoScale).toLong().coerceAtLeast(900L)
         val observedAt = liveOnsetPlaybackPosition
         val cycleIndex = ((observedAt - playbackAnchorPosition).coerceAtLeast(0L) / effectiveCycle)
-        var nearest: MelodyEvent? = null
-        var nearestError = Long.MAX_VALUE
+
+        // Keep the main bass pulse as a fixed reference, but search secondary events
+        // independently so a nearby bass anchor cannot prevent their correction.
+        var nearestAnyError = Long.MAX_VALUE
+        var nearestPrimaryError = Long.MAX_VALUE
+        var nearestSecondary: MelodyEvent? = null
+        var nearestSecondaryError = Long.MAX_VALUE
         for (cycle in (cycleIndex - 1L).coerceAtLeast(0L)..(cycleIndex + 1L)) {
             for (event in cachedPatternEvents) {
                 val occurrence = playbackAnchorPosition + cycle * effectiveCycle +
-                    (event.at * tempoScale).toLong() + (secondaryTimingAdjustments[event.at] ?: 0L)
+                    (event.at * tempoScale).toLong() +
+                    if (event.kind == "accent" || event.kind == "texture")
+                        (secondaryTimingAdjustments[event.at] ?: 0L) else 0L
                 val error = observedAt - occurrence
-                if (abs(error) < abs(nearestError)) {
-                    nearest = event
-                    nearestError = error
+                if (abs(error) < abs(nearestAnyError)) nearestAnyError = error
+                if (event.kind == "accent" || event.kind == "texture") {
+                    if (abs(error) < abs(nearestSecondaryError)) {
+                        nearestSecondary = event
+                        nearestSecondaryError = error
+                    }
+                } else if (abs(error) < abs(nearestPrimaryError)) {
+                    nearestPrimaryError = error
                 }
             }
         }
+
         selfHealingObserved++
-        if (nearest != null && abs(nearestError) <= 170L) {
-            selfHealingMatched++
-            if (nearest.kind == "accent" || nearest.kind == "texture") {
-                val current = secondaryTimingAdjustments[nearest.at] ?: 0L
-                val correction = (nearestError * 0.08).toLong()
-                val updated = (current + correction).coerceIn(-90L, 90L)
-                if (updated != current) {
-                    secondaryTimingAdjustments[nearest.at] = updated
-                    selfHealingCorrections++
-                    selfHealingCorrectionTotalMs += abs(updated - current)
-                    selfHealingMaxAdjustmentMs = maxOf(selfHealingMaxAdjustmentMs, abs(updated))
-                    saveSelfHealingReport(context, playbackPatternId)
-                }
+        if (abs(nearestAnyError) <= 220L) selfHealingMatched++
+
+        // Stronger but bounded correction: 28% of the measured phase error,
+        // up to +/-180ms. Ignore tiny errors to avoid jitter.
+        val secondaryDistance = abs(nearestSecondaryError)
+        val primaryDistance = abs(nearestPrimaryError)
+        val primaryIsClearAnchor = primaryDistance <= 55L
+        if (nearestSecondary != null && secondaryDistance in 18L..240L &&
+            (!primaryIsClearAnchor || secondaryDistance < primaryDistance)) {
+            val current = secondaryTimingAdjustments[nearestSecondary.at] ?: 0L
+            val correction = (nearestSecondaryError * 0.28).toLong()
+            val updated = (current + correction).coerceIn(-180L, 180L)
+            if (updated != current) {
+                secondaryTimingAdjustments[nearestSecondary.at] = updated
+                selfHealingCorrections++
+                selfHealingCorrectionTotalMs += abs(updated - current)
+                selfHealingMaxAdjustmentMs = maxOf(selfHealingMaxAdjustmentMs, abs(updated))
+                saveSelfHealingReport(context, playbackPatternId)
             }
         }
         if (selfHealingObserved % 3 == 0) saveSelfHealingReport(context, playbackPatternId)
@@ -297,8 +315,12 @@ object MelodyEngine {
             .put("corrections", report.corrections)
             .put("correctionTotalMs", report.correctionTotalMs)
             .put("maxAdjustmentMs", report.maxAdjustmentMs)
+        val offsets = JSONObject()
+        secondaryTimingAdjustments.forEach { (at, offset) -> offsets.put(at.toString(), offset) }
         BassSettings.prefs(context).edit()
-            .putString("melody_self_healing_report_$patternId", json.toString()).apply()
+            .putString("melody_self_healing_report_$patternId", json.toString())
+            .putString("melody_self_healing_offsets_$patternId", offsets.toString())
+            .apply()
     }
 
     fun selfHealingStatus(context: Context): String {
@@ -321,6 +343,20 @@ object MelodyEngine {
         selfHealingCorrectionTotalMs = savedReport.correctionTotalMs
         selfHealingMaxAdjustmentMs = savedReport.maxAdjustmentMs
         secondaryTimingAdjustments.clear()
+        val savedOffsets = BassSettings.prefs(context)
+            .getString("melody_self_healing_offsets_$id", null)
+        if (!savedOffsets.isNullOrBlank()) {
+            try {
+                val offsets = JSONObject(savedOffsets)
+                val keys = offsets.keys()
+                while (keys.hasNext()) {
+                    val keyAt = keys.next()
+                    keyAt.toLongOrNull()?.let { at ->
+                        secondaryTimingAdjustments[at] = offsets.optLong(keyAt, 0L).coerceIn(-180L, 180L)
+                    }
+                }
+            } catch (_: Exception) { secondaryTimingAdjustments.clear() }
+        }
         playbackAnchorPosition = -1L
         playbackLastPosition = -1L
         playbackLastEventAbsolute = -1L
