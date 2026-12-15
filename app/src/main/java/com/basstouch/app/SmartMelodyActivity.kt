@@ -141,7 +141,7 @@ class SmartMelodyActivity : Activity() {
         }
         root.addView(adaptLabel)
         root.addView(Switch(this).apply {
-            text = "خودترمیمی تدریجی ضرب‌های فرعی"
+            text = "خودترمیمی فعال ضرب‌های فرعی"
             textSize = 13f
             setTextColor(Color.WHITE)
             isChecked = prefs.getBoolean("melody_self_healing_enabled", true)
@@ -150,7 +150,7 @@ class SmartMelodyActivity : Activity() {
             }
         }, params(bottom = 10))
         root.addView(TextView(this).apply {
-            text = "ضرب‌های اصلی ثابت می‌مانند؛ اصلاح با حساسیت پایین فقط روی ضرب‌های فرعی انجام می‌شود."
+            text = "ضرب‌های اصلی لنگر می‌مانند؛ خودترمیمی با مداخله قوی‌تر، زمان‌بندی اکسنت‌ها و بافت‌های فرعی را پیوسته اصلاح می‌کند."
             textSize = 11f
             setTextColor(muted)
             setPadding(0, 0, 0, dp(8))
