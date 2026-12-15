@@ -98,7 +98,7 @@ class SettingsActivity : Activity() {
         addSwitch("دریافت صدای Media", prefs.getBoolean("capture_media", true), "capture_media")
         addSwitch("دریافت صدای Game", prefs.getBoolean("capture_game", true), "capture_game")
         addSwitch("فعال بودن موتور ویبره", prefs.getBoolean(BassCaptureService.KEY_HAPTIC, true), BassCaptureService.KEY_HAPTIC)
-        addSeek("شدت کلی ویبره", "ضریب نهایی شدت خروجی", BassCaptureService.KEY_INTENSITY, 0, 100,
+        addSeek("شدت کلی ویبره", "تقویت خروجی؛ مقادیر بالاتر از ۱۰۰ زودتر به سقف سخت‌افزار می‌رسند", BassCaptureService.KEY_INTENSITY, 0, 150,
             prefs.getInt(BassCaptureService.KEY_INTENSITY, 65), "%")
         addSpinner("اندازه پنجره تحلیل FFT", listOf("2048", "4096", "8192"),
             prefs.getInt("fft_size", 4096).toString(), "fft_size")
@@ -108,21 +108,22 @@ class SettingsActivity : Activity() {
             prefs.getInt("global_gain", 100), "%")
 
         section("۲. باندهای فرکانسی و پاسخ مستقل")
-        addText("هر باند را جداگانه فعال کن، محدوده فرکانس و رفتار پاسخ آن را تغییر بده.")
+        addText("برای هر باند، پاسخ ضرب (Beat) و پاسخ صدای شدید و ممتد (Sustain) را جداگانه تنظیم کن. در هر لحظه فقط یک الگو از موتور فیزیکی پخش می‌شود.")
         BassSettings.profiles.forEach { addBand(it) }
 
         section("۳. موتور ویبره گوشی")
         val amp = if (vibrator.hasAmplitudeControl()) "پشتیبانی می‌شود" else "پشتیبانی نمی‌شود؛ شدت ممکن است پله‌ای باشد"
         addInfo("کنترل دامنه ویبره", amp)
         addInfo("سخت‌افزار ویبره", if (vibrator.hasVibrator()) "در دسترس" else "در این دستگاه شناسایی نشد")
-        addText("الگوهای Primitive فقط وقتی نمایش داده می‌شوند که خود گوشی از آن‌ها پشتیبانی کند. Waveform و One-shot گزینه‌های عمومی هستند.")
+        addInfo("کنترل دامنه سخت‌افزاری", if (vibrator.hasAmplitudeControl()) "پشتیبانی می‌شود؛ دامنه تا سقف اندروید ۲۵۵" else "پشتیبانی نمی‌شود؛ دامنه‌های متفاوت ممکن است یکسان اجرا شوند")
+        addText("الگوهای جدید با Waveform ساخته شده‌اند و برای موتورهای ویبره معمولی هم قابل استفاده‌اند. شدت واقعی همچنان به توان موتور و درایور گوشی محدود است.")
         addButton("کپی تنظیمات به‌صورت JSON") { copySettings() }
         addButton("بازگردانی همه تنظیمات به حالت اولیه", danger = true) {
             BassSettings.reset(this)
             root.removeAllViews()
             buildSettings()
         }
-        addText("نسخه ۰.۳: تشخیص ضرب مستقل در هر باند فرکانسی؛ شدت پیوسته صدا به‌تنهایی ویبره ایجاد نمی‌کند.")
+        addText("نسخه ۰.۴: دو لایه پاسخ مستقل برای هر باند؛ Beat و Sustain.")
     }
 
     private fun addBand(b: BandProfile) {
@@ -182,52 +183,121 @@ class SettingsActivity : Activity() {
         addSeekTo(card, "حداقل فاصله ضرب", "برای جلوگیری از تریگرهای خیلی نزدیک؛ ریتم را تعیین نمی‌کند", "band_${b.id}_cooldown", 60, 800,
             BassSettings.cooldown(prefs, b.id), "ms")
 
-        addInlineText(card, "الگوی ویبره")
-        val styles = availableStyles()
-        val spinner = Spinner(this)
-        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, styles.map { it.first })
-        val selected = styles.indexOfFirst { it.second == BassSettings.style(prefs, b) }.coerceAtLeast(0)
-        spinner.setSelection(selected)
-        spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                prefs.edit().putString("band_${b.id}_style", styles[position].second).apply()
+        sectionInline(card, "پاسخ به ضرب (Beat)")
+        addPatternSpinner(card, "الگوی ضرب", beatStyles(), BassSettings.beatStyle(prefs, b), "band_${b.id}_beat_style")
+        addSeekTo(card, "شدت ضرب", "شدت مستقل پاسخ به ضرب؛ تا ۱۵۰٪ ضریب تقویت", "band_${b.id}_beat_intensity", 0, 150,
+            BassSettings.beatIntensity(prefs, b.id), "%")
+        addSeekTo(card, "مدت ضرب", "مدت پالس اصلی؛ الگوهای چندضربه‌ای زمان‌بندی داخلی خودشان را دارند", "band_${b.id}_beat_duration", 10, 300,
+            BassSettings.beatDuration(prefs, b.id), "ms")
+
+        sectionInline(card, "پاسخ به صدای شدید و ممتد (Sustain)")
+        val sustainSwitch = Switch(this).apply {
+            text = "فعال بودن پاسخ ممتد"
+            textSize = 14f
+            setTextColor(white)
+            isChecked = BassSettings.sustainEnabled(prefs, b.id)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("band_${b.id}_sustain_enabled", checked).apply()
             }
         }
-        card.addView(spinner)
-        val testButton = Button(this).apply {
-            text = "آزمایش ویبره این باند"
-            setOnClickListener { testBand(b) }
-        }
-        card.addView(testButton)
+        card.addView(sustainSwitch)
+        addPatternSpinner(card, "الگوی صدای ممتد",
+            listOf("یکنواخت" to "steady", "تپش نرم" to "soft_pulse", "تپش آهسته" to "slow_pulse"),
+            BassSettings.sustainStyle(prefs, b.id), "band_${b.id}_sustain_style")
+        addSeekTo(card, "آستانه صدای ممتد", "سطحی که باید برای فعال شدن Sustain حفظ شود", "band_${b.id}_sustain_threshold", 10, 100,
+            BassSettings.sustainThreshold(prefs, b.id), "%")
+        addSeekTo(card, "شدت صدای ممتد", "شدت مستقل از پاسخ ضرب", "band_${b.id}_sustain_intensity", 0, 150,
+            BassSettings.sustainIntensity(prefs, b.id), "%")
+        addSeekTo(card, "زمان تشخیص ممتد", "صدا باید این مدت بالای آستانه بماند", "band_${b.id}_sustain_hold", 80, 2000,
+            BassSettings.sustainHold(prefs, b.id), "ms")
+
+        val testRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        testRow.addView(Button(this).apply {
+            text = "تست Beat"
+            setOnClickListener { testBeat(b) }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        testRow.addView(Button(this).apply {
+            text = "تست Sustain"
+            setOnClickListener { testSustain(b) }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        card.addView(testRow)
         root.addView(card, margin(top = 8, bottom = 10))
     }
 
-    private fun testBand(band: BandProfile) {
-        if (!vibrator.hasVibrator()) {
-            android.widget.Toast.makeText(this, "ویبره در این دستگاه در دسترس نیست", android.widget.Toast.LENGTH_SHORT).show()
-            return
-        }
-        val duration = BassSettings.duration(prefs, band.id).coerceIn(10, 250).toLong()
-        val style = BassSettings.style(prefs, band)
-        val effect = try {
-            when {
-                style == "waveform" -> android.os.VibrationEffect.createWaveform(
-                    longArrayOf(0, duration, 35, duration / 2),
-                    intArrayOf(0, 180, 0, 110), -1
-                )
-                style.startsWith("primitive_") && Build.VERSION.SDK_INT >= 30 -> {
-                    val primitive = style.removePrefix("primitive_").toIntOrNull()
-                    if (primitive != null && vibrator.arePrimitivesSupported(primitive).firstOrNull() == true)
-                        android.os.VibrationEffect.startComposition().addPrimitive(primitive, 0.8f).compose()
-                    else android.os.VibrationEffect.createOneShot(duration, 180)
-                }
-                else -> android.os.VibrationEffect.createOneShot(duration, 180)
-            }
+    private fun testBeat(band: BandProfile) {
+        if (!vibrator.hasVibrator()) return
+        val style = BassSettings.beatStyle(prefs, band)
+        val intensity = BassSettings.beatIntensity(prefs, band.id).coerceIn(0, 150)
+        val global = prefs.getInt(BassCaptureService.KEY_INTENSITY, 65).coerceIn(0, 150)
+        val strength = (global * intensity / 100.0).toInt().coerceIn(0, 100)
+        val amplitude = (strength * 2.55).toInt().coerceIn(1, 255)
+        val duration = BassSettings.beatDuration(prefs, band.id).coerceIn(10, 300).toLong()
+        try {
+            vibrator.vibrate(testBeatEffect(style, duration, amplitude))
         } catch (_: Exception) {
-            android.os.VibrationEffect.createOneShot(duration, android.os.VibrationEffect.DEFAULT_AMPLITUDE)
+            vibrator.vibrate(android.os.VibrationEffect.createOneShot(duration, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+    }
+
+    private fun testBeatEffect(style: String, duration: Long, amplitude: Int): android.os.VibrationEffect {
+        val a = amplitude.coerceIn(1, 255)
+        return when (style) {
+            "double_tap" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 55, 55, 55), intArrayOf(0, a, 0, (a * 0.78).toInt()), -1)
+            "triple_tap" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 28, 38, 28, 38, 28), intArrayOf(0, a, 0, (a * 0.82).toInt(), 0, (a * 0.65).toInt()), -1)
+            "heartbeat" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 75, 65, 145), intArrayOf(0, a, 0, (a * 0.82).toInt()), -1)
+            "rising" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 35, 25, 85), intArrayOf(0, (a * 0.35).toInt().coerceAtLeast(1), 0, a), -1)
+            "soft_tap" -> android.os.VibrationEffect.createOneShot(duration, (a * 0.45).toInt().coerceAtLeast(1))
+            else -> android.os.VibrationEffect.createOneShot(duration, a)
+        }
+    }
+
+    private fun testSustain(band: BandProfile) {
+        if (!vibrator.hasVibrator()) return
+        val intensity = BassSettings.sustainIntensity(prefs, band.id).coerceIn(0, 150)
+        val global = prefs.getInt(BassCaptureService.KEY_INTENSITY, 65).coerceIn(0, 150)
+        val amplitude = (global * intensity / 100.0 * 2.55).toInt().coerceIn(1, 255)
+        val style = BassSettings.sustainStyle(prefs, band.id)
+        val effect = when (style) {
+            "soft_pulse" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 450, 180, 450), intArrayOf(0, (amplitude * 0.55).toInt(), 0, amplitude), -1)
+            "slow_pulse" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 700, 300), intArrayOf(0, amplitude, 0), -1)
+            else -> android.os.VibrationEffect.createOneShot(1200, amplitude)
         }
         vibrator.vibrate(effect)
+    }
+
+    private fun beatStyles(): List<Pair<String, String>> {
+        val options = mutableListOf(
+            "ضربه نرم" to "soft_tap",
+            "ضربه معمولی" to "oneshot",
+            "ضربه سنگین" to "thud",
+            "دو ضربه" to "double_tap",
+            "سه ضربه" to "triple_tap",
+            "ضربان قلب" to "heartbeat",
+            "اوج‌گیرنده" to "rising"
+        )
+        options.addAll(availableStyles().filter { it.second.startsWith("primitive_") })
+        return options
+    }
+
+    private fun sectionInline(target: LinearLayout, text: String) {
+        target.addView(TextView(this).apply {
+            this.text = text; textSize = 14f; setTextColor(accent)
+            typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(14), 0, dp(5))
+        })
+    }
+
+    private fun addPatternSpinner(target: LinearLayout, label: String, options: List<Pair<String, String>>, current: String, key: String) {
+        addInlineText(target, label)
+        val spinner = Spinner(this)
+        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, options.map { it.first })
+        spinner.setSelection(options.indexOfFirst { it.second == current }.coerceAtLeast(0))
+        spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                prefs.edit().putString(key, options[position].second).apply()
+            }
+        }
+        target.addView(spinner)
     }
 
     private fun availableStyles(): List<Pair<String, String>> {
@@ -344,6 +414,7 @@ class SettingsActivity : Activity() {
         json.put("fft_size", prefs.getInt("fft_size", 4096))
         json.put("smoothing", prefs.getInt("smoothing", 68))
         json.put("global_gain", prefs.getInt("global_gain", 100))
+        json.put("global_intensity", prefs.getInt(BassCaptureService.KEY_INTENSITY, 65))
         json.put("capture_media", prefs.getBoolean("capture_media", true))
         json.put("capture_game", prefs.getBoolean("capture_game", true))
         val bands = JSONArray()
@@ -353,8 +424,16 @@ class SettingsActivity : Activity() {
                 put("low_hz", BassSettings.low(prefs, b)); put("high_hz", BassSettings.high(prefs, b))
                 put("gain", BassSettings.gain(prefs, b.id)); put("threshold", BassSettings.threshold(prefs, b.id))
                 put("beat_sensitivity", BassSettings.beatSensitivity(prefs, b.id))
-                put("curve", BassSettings.curve(prefs, b.id)); put("style", BassSettings.style(prefs, b))
-                put("duration_ms", BassSettings.duration(prefs, b.id)); put("cooldown_ms", BassSettings.cooldown(prefs, b.id))
+                put("curve", BassSettings.curve(prefs, b.id))
+                put("beat_style", BassSettings.beatStyle(prefs, b))
+                put("beat_intensity", BassSettings.beatIntensity(prefs, b.id))
+                put("beat_duration_ms", BassSettings.beatDuration(prefs, b.id))
+                put("cooldown_ms", BassSettings.cooldown(prefs, b.id))
+                put("sustain_enabled", BassSettings.sustainEnabled(prefs, b.id))
+                put("sustain_threshold", BassSettings.sustainThreshold(prefs, b.id))
+                put("sustain_intensity", BassSettings.sustainIntensity(prefs, b.id))
+                put("sustain_style", BassSettings.sustainStyle(prefs, b.id))
+                put("sustain_hold_ms", BassSettings.sustainHold(prefs, b.id))
             })
         }
         json.put("bands", bands)
