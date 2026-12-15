@@ -115,9 +115,20 @@ class BassCaptureService : Service() {
             val sustainActive = BooleanArray(BassSettings.profiles.size)
             val hapticState = HapticState()
             var filled = 0
+            var emptyReads = 0
             while (running) {
                 val count = try { record.read(readBuffer, 0, readBuffer.size, AudioRecord.READ_BLOCKING) } catch (_: Exception) { -1 }
-                if (count <= 0) { try { Thread.sleep(20) } catch (_: InterruptedException) {}; continue }
+                if (count <= 0) {
+                    emptyReads++
+                    if (emptyReads >= 10) {
+                        try { vibrator?.cancel() } catch (_: Exception) {}
+                        hapticState.activeSustainBand = -1
+                        hapticState.beatUntil = 0L
+                    }
+                    try { Thread.sleep(20) } catch (_: InterruptedException) {}
+                    continue
+                }
+                emptyReads = 0
                 var offset = 0
                 while (offset < count && running) {
                     val copy = minOf(fftSize - filled, count - offset)
