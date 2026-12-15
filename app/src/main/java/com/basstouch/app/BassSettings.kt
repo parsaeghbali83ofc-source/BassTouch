@@ -25,6 +25,11 @@ object BassSettings {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun enabled(p: SharedPreferences, id: String) = p.getBoolean("band_${id}_enabled", true)
+    fun beatEnabled(p: SharedPreferences, id: String) = p.getBoolean("band_${id}_beat_enabled", true)
+    fun thud2Sustain(p: SharedPreferences, id: String): Int {
+        val default = when (id) { "sub" -> 120; "bass" -> 70; else -> 0 }
+        return p.getInt("band_${id}_thud2_sustain_ms", default).coerceIn(0, 300)
+    }
     fun low(p: SharedPreferences, b: BandProfile) = p.getInt("band_${b.id}_low", b.defaultLow)
     fun high(p: SharedPreferences, b: BandProfile) = p.getInt("band_${b.id}_high", b.defaultHigh)
     fun gain(p: SharedPreferences, id: String) = p.getInt("band_${id}_gain", 100)
