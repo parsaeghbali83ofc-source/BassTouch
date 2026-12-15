@@ -45,7 +45,6 @@ class BassCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var audioRecord: AudioRecord? = null
     private var vibrator: Vibrator? = null
-    private var lastHapticAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -97,6 +96,10 @@ class BassCaptureService : Service() {
             val samples = ShortArray(fftSize)
             val readBuffer = ShortArray(fftSize)
             val smooth = DoubleArray(BassSettings.profiles.size)
+            val noiseFloor = DoubleArray(BassSettings.profiles.size)
+            val peakSinceBeat = DoubleArray(BassSettings.profiles.size)
+            val armed = BooleanArray(BassSettings.profiles.size) { true }
+            val lastBeatAt = LongArray(BassSettings.profiles.size)
             var filled = 0
             while (running) {
                 val count = try { record.read(readBuffer, 0, readBuffer.size, AudioRecord.READ_BLOCKING) } catch (_: Exception) { -1 }
@@ -115,7 +118,8 @@ class BassCaptureService : Service() {
                         }
                         sendBroadcast(Intent(ACTION_LEVEL).setPackage(packageName)
                             .putExtra(EXTRA_LEVEL, levels.maxOrNull() ?: 0).putExtra(EXTRA_BANDS, levels))
-                        applyHaptics(levels)
+                        val beatLevels = IntArray(raw.size) { raw[it].toInt().coerceIn(0, 100) }
+                        applyHaptics(beatLevels, noiseFloor, peakSinceBeat, armed, lastBeatAt)
                         filled = 0
                     }
                 }
@@ -123,37 +127,89 @@ class BassCaptureService : Service() {
         }.apply { name = "BassTouch-AudioCapture"; start() }
     }
 
-    private fun applyHaptics(levels: IntArray) {
+    /**
+     * Detect transient onsets independently per frequency band.
+     * Continuous loudness alone never causes repeated vibration: a band must
+     * rise above its adaptive floor, then fall enough to re-arm.
+     */
+    private fun applyHaptics(
+        levels: IntArray,
+        noiseFloor: DoubleArray,
+        peakSinceBeat: DoubleArray,
+        armed: BooleanArray,
+        lastBeatAt: LongArray
+    ) {
         val prefs = BassSettings.prefs(this)
         if (!prefs.getBoolean(KEY_HAPTIC, true)) return
-        val intensity = prefs.getInt(KEY_INTENSITY, 65).coerceIn(0, 100)
-        val adjusted = levels.map { (it * intensity / 100.0).toInt().coerceIn(0, 100) }
-        val selected = adjusted.indices.maxByOrNull { adjusted[it] } ?: return
-        val scaled = adjusted[selected]
-        if (scaled < 3) return
-        val band = BassSettings.profiles[selected]
+        val globalIntensity = prefs.getInt(KEY_INTENSITY, 65).coerceIn(0, 100)
         val now = System.currentTimeMillis()
-        if (now - lastHapticAt < BassSettings.cooldown(prefs, band.id)) return
-        lastHapticAt = now
+        val candidates = mutableListOf<Pair<Int, Int>>()
+
+        levels.indices.forEach { i ->
+            val band = BassSettings.profiles[i]
+            if (!BassSettings.enabled(prefs, band.id)) return@forEach
+            val level = levels[i].toDouble()
+            val threshold = BassSettings.threshold(prefs, band.id).toDouble()
+            val sensitivity = prefs.getInt("band_${band.id}_beat_sensitivity", 7).coerceIn(1, 40).toDouble()
+
+            if (!armed[i]) {
+                if (level < peakSinceBeat[i] * 0.55 || level < threshold * 0.65) {
+                    armed[i] = true
+                    peakSinceBeat[i] = 0.0
+                }
+            }
+
+            noiseFloor[i] = if (level < noiseFloor[i]) {
+                noiseFloor[i] * 0.88 + level * 0.12
+            } else {
+                noiseFloor[i] * 0.985 + level * 0.015
+            }
+
+            val prominence = level - noiseFloor[i]
+            val minInterval = BassSettings.cooldown(prefs, band.id).coerceIn(60, 800)
+            if (armed[i] && level >= threshold.coerceAtLeast(3.0) &&
+                prominence >= sensitivity && now - lastBeatAt[i] >= minInterval
+            ) {
+                armed[i] = false
+                peakSinceBeat[i] = level
+                lastBeatAt[i] = now
+                val strength = (level * globalIntensity / 100.0).toInt().coerceIn(0, 100)
+                candidates.add(i to strength)
+            } else if (!armed[i] && level > peakSinceBeat[i]) {
+                peakSinceBeat[i] = level
+            }
+        }
+
+        // If several bands hit in the same analysis frame, play the strongest
+        // detected event. Each band still keeps its own detector and timing.
+        val selected = candidates.maxByOrNull { it.second } ?: return
+        val band = BassSettings.profiles[selected.first]
+        val strength = selected.second
+        if (strength <= 0) return
+
         val duration = BassSettings.duration(prefs, band.id).coerceIn(10, 250).toLong()
-        val amplitude = (scaled * 2.55).toInt().coerceIn(1, 255)
+        val amplitude = (strength * 2.2).toInt().coerceIn(1, 220)
         val v = vibrator ?: return
         try {
             val style = BassSettings.style(prefs, band)
             val effect = when {
-                style == "waveform" -> VibrationEffect.createWaveform(longArrayOf(0, duration, 35, duration / 2),
-                    intArrayOf(0, amplitude, 0, (amplitude * 0.65).toInt().coerceAtLeast(1)), -1)
+                style == "waveform" -> VibrationEffect.createWaveform(
+                    longArrayOf(0, duration, 35, duration / 2),
+                    intArrayOf(0, amplitude, 0, (amplitude * 0.65).toInt().coerceAtLeast(1)), -1
+                )
                 style.startsWith("primitive_") && Build.VERSION.SDK_INT >= 30 -> {
                     val primitive = style.removePrefix("primitive_").toIntOrNull()
                     if (primitive != null && v.arePrimitivesSupported(primitive).firstOrNull() == true)
-                        VibrationEffect.startComposition().addPrimitive(primitive, (scaled / 100f).coerceIn(0.1f, 1f)).compose()
+                        VibrationEffect.startComposition().addPrimitive(
+                            primitive, (strength / 100f).coerceIn(0.1f, 1f)
+                        ).compose()
                     else VibrationEffect.createOneShot(duration, amplitude)
                 }
                 else -> VibrationEffect.createOneShot(duration, amplitude)
             }
             v.vibrate(effect)
         } catch (_: Exception) {
-            try { v.vibrate(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE)) } catch (_: Exception) {}
+            try { v.vibrate(VibrationEffect.createOneShot(duration, amplitude)) } catch (_: Exception) {}
         }
     }
 
@@ -242,7 +298,7 @@ private object BassFft {
             }
             val rms = if (bins > 0) sqrt(energy / bins) else 0.0
             val db = 20.0 * log10(rms + 1e-9)
-            val base = (((db + 58.0) / 43.0) * 100.0).coerceIn(0.0, 100.0)
+            val base = (((db + 72.0) / 72.0) * 100.0).coerceIn(0.0, 100.0)
             val gained = base * BassSettings.gain(prefs, band.id) / 100.0 * globalGain
             val threshold = BassSettings.threshold(prefs, band.id).toDouble()
             val normalized = ((gained - threshold) / (100.0 - threshold).coerceAtLeast(1.0)).coerceIn(0.0, 1.0)
