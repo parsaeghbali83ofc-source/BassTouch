@@ -1,4 +1,5 @@
 name: Build BassTouch APK
+# v0.5 refined haptic patterns
 
 on:
   push:
