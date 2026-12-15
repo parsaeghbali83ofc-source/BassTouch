@@ -34,3 +34,11 @@ The app offers generic one-shot and waveform patterns, plus device-supported vib
 - Beat and Sustain retain separate intensity and response controls per frequency band.
 - Global intensity boost remains adjustable up to 150%; output is still limited by the actuator and Android's 255 amplitude ceiling.
 - On a single-actuator device, beat events temporarily take priority over sustained vibration.
+
+
+## Version 0.6
+- Adds a dedicated live visualizer with five scrolling frequency traces and per-band output markers.
+- Green markers identify Beat/Merged hits that reached the actuator; grey markers identify detected hits that were not played; amber marks Sustain waiting behind a Beat.
+- Adds **Thud 2 (Dynamic)**. Bands assigned to Thud 2, or to the device-supported original Thud primitive, can contribute separate short hits to the same multi-band cluster.
+- Each hit keeps its band's detected intensity; hits are sequenced on the single vibration actuator rather than being played simultaneously.
+- A short arbitration guard prevents a new cluster from cutting off the one currently playing. Sustain resumes after the Beat output clears.
