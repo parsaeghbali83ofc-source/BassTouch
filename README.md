@@ -42,3 +42,10 @@ The app offers generic one-shot and waveform patterns, plus device-supported vib
 - Adds **Thud 2 (Dynamic)**. Bands assigned to Thud 2, or to the device-supported original Thud primitive, can contribute separate short hits to the same multi-band cluster.
 - Each hit keeps its band's detected intensity; hits are sequenced on the single vibration actuator rather than being played simultaneously.
 - A short arbitration guard prevents a new cluster from cutting off the one currently playing. Sustain resumes after the Beat output clears.
+
+
+## Version 0.7
+- Adds an independent 0–300 ms Thud 2 tail slider for each band. Defaults give Sub-bass 120 ms and Bass 70 ms, with higher bands at 0 ms; all are user-adjustable in the equalizer.
+- The Thud 2 attack remains sharp; an optional decaying amplitude tail follows it. When every band has a zero tail, the supported native Android THUD primitive remains in use.
+- Adds a scrolling haptic-history lane under each frequency trace. Beat hits, continuous Sustain and Sustain waiting/silenced marks share one visual shape; duration is represented by bar length, green means played and grey means silenced.
+- Adds quick independent Beat and Sustain switches for every band directly in the equalizer.
