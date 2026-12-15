@@ -261,6 +261,10 @@ object MelodyEngine {
     fun selfHealingReport(context: Context, patternId: String): SelfHealingReport {
         if (patternId.isBlank()) return SelfHealingReport(null, 0, 0, 0, 0L, 0L)
         if (patternId == playbackPatternId) return buildSelfHealingReport()
+        return readSavedSelfHealingReport(context, patternId)
+    }
+
+    private fun readSavedSelfHealingReport(context: Context, patternId: String): SelfHealingReport {
         val raw = BassSettings.prefs(context).getString("melody_self_healing_report_$patternId", null)
             ?: return SelfHealingReport(null, 0, 0, 0, 0L, 0L)
         return try {
@@ -303,10 +307,11 @@ object MelodyEngine {
     }
 
     private fun startPlaybackScheduler(context: Context, key: String, id: String) {
+        if (playbackPatternId.isNotBlank()) saveSelfHealingReport(context, playbackPatternId)
         stopPlaybackScheduler()
         playbackExpectedKey = key
         playbackPatternId = id
-        val savedReport = selfHealingReport(context, id)
+        val savedReport = readSavedSelfHealingReport(context, id)
         selfHealingObserved = savedReport.samples
         selfHealingMatched = savedReport.matched
         selfHealingCorrections = savedReport.corrections
@@ -400,7 +405,7 @@ object MelodyEngine {
                 .map { it.copy(at = it.at % cachedPatternCycleDuration) }
                 .sortedBy { it.at }
             secondaryTimingAdjustments.clear()
-            val savedReport = selfHealingReport(context, playbackPatternId)
+            val savedReport = readSavedSelfHealingReport(context, playbackPatternId)
             selfHealingObserved = savedReport.samples
             selfHealingMatched = savedReport.matched
             selfHealingCorrections = savedReport.corrections
