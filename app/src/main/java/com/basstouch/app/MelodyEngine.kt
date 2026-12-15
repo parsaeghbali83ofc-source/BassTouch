@@ -203,7 +203,7 @@ object MelodyEngine {
             }
             val duration = when (kind) { "long" -> 110; "staccato" -> 42; else -> 22 }
             val strength = (energy * 0.68 + bass * 0.18 + high * 0.14).toInt().coerceIn(12, 100)
-            if (events.isEmpty() || i * step - events.last().at >= 70L) {
+            if (events.isEmpty() || startAt + i * step - events.last().at >= 70L) {
                 events.add(MelodyEvent(startAt + i * step, duration, strength, kind))
             }
             previous = energy
