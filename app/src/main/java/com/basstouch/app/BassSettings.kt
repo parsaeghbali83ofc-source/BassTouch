@@ -40,7 +40,7 @@ object BassSettings {
     // Keep v0.3's style and duration as the migration defaults for Beat mode.
     fun style(p: SharedPreferences, b: BandProfile) = p.getString("band_${b.id}_style", b.defaultStyle) ?: b.defaultStyle
     fun beatStyle(p: SharedPreferences, b: BandProfile) =
-        p.getString("band_${b.id}_beat_style", style(p, b)) ?: style(p, b)
+        p.getString("band_${b.id}_beat_style", "thud2") ?: "thud2"
     fun beatIntensity(p: SharedPreferences, id: String) = p.getInt("band_${id}_beat_intensity", 100)
     fun duration(p: SharedPreferences, id: String) = p.getInt("band_${id}_duration", 55)
     fun beatDuration(p: SharedPreferences, id: String) = p.getInt("band_${id}_beat_duration", duration(p, id))
