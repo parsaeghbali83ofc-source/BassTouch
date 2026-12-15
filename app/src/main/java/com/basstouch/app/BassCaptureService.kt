@@ -149,13 +149,13 @@ class BassCaptureService : Service() {
                         val hapticStates = IntArray(raw.size)
                         val hapticDurations = LongArray(raw.size)
                         val operationMode = BassSettings.prefs(this@BassCaptureService).getString("operation_mode", "smart_beat") ?: "smart_beat"
-                        val mergedCount = if (operationMode == "smart_melody") {
-                            MelodyEngine.processFrame(this@BassCaptureService, beatLevels, vibrator)
-                            0
-                        } else {
+                        // Always record analysis frames while capture is active. The selected mode
+                        // controls only whether the melody engine is allowed to play haptics.
+                        MelodyEngine.processFrame(this@BassCaptureService, beatLevels, vibrator,
+                            playHaptics = operationMode == "smart_melody")
+                        val mergedCount = if (operationMode == "smart_melody") 0 else
                             applyHaptics(beatLevels, noiseFloor, peakSinceBeat, armed, lastBeatAt,
                                 sustainSince, sustainActive, hapticState, hapticStates, hapticDurations, beatTimes, smartBpms, smartConfidence)
-                        }
                         val fxPrefs = BassSettings.prefs(this@BassCaptureService)
                         val fxNow = System.currentTimeMillis()
                         val fxEnabled = operationMode != "smart_melody" && fxPrefs.getBoolean("high_fx_enabled", true) &&
