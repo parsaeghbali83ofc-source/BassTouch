@@ -133,6 +133,12 @@ class MainActivity : Activity() {
         }
         page.addView(stopButton, marginParams(top = 8, bottom = 8).also { it.height = dp(48) })
 
+        val visualizerButton = Button(this).apply {
+            text = "Visualizer زنده"
+            setOnClickListener { startActivity(Intent(this@MainActivity, VisualizerActivity::class.java)) }
+        }
+        page.addView(visualizerButton, marginParams(top = 0, bottom = 8).also { it.height = dp(48) })
+
         val settingsButton = Button(this).apply {
             text = "تنظیمات پیشرفته"
             setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
