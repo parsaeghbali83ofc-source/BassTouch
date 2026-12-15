@@ -139,6 +139,12 @@ class MainActivity : Activity() {
         }
         page.addView(visualizerButton, marginParams(top = 0, bottom = 8).also { it.height = dp(48) })
 
+        val smartBeatButton = Button(this).apply {
+            text = "Smart Beat  •  تشخیص ریتم"
+            setOnClickListener { startActivity(Intent(this@MainActivity, SmartBeatActivity::class.java)) }
+        }
+        page.addView(smartBeatButton, marginParams(top = 0, bottom = 8).also { it.height = dp(48) })
+
         val settingsButton = Button(this).apply {
             text = "تنظیمات پیشرفته"
             setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
