@@ -49,3 +49,13 @@ The app offers generic one-shot and waveform patterns, plus device-supported vib
 - The Thud 2 attack remains sharp; an optional decaying amplitude tail follows it. When every band has a zero tail, the supported native Android THUD primitive remains in use.
 - Adds a scrolling haptic-history lane under each frequency trace. Beat hits, continuous Sustain and Sustain waiting/silenced marks share one visual shape; duration is represented by bar length, green means played and grey means silenced.
 - Adds quick independent Beat and Sustain switches for every band directly in the equalizer.
+
+
+## v0.8 — Smart Beat and merged haptics
+
+- Replaced delayed per-band Thud 2 sub-hits with one short merged actuator event; previous repeating effects are cancelled before a new beat.
+- Added per-band tempo estimation from detected beat intervals and a Smart Beat screen.
+- Users explicitly approve tempo-based sensitivity and intensity enhancement independently for each frequency band.
+- Equalizer timeline marks merged events in amber; ordinary played events remain green and suppressed detections grey.
+- New installations default all Beat bands to Dynamic Thud 2.
+- Stale repeating output is cancelled if the audio capture stream stalls.
