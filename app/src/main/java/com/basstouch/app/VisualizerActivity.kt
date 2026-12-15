@@ -33,10 +33,20 @@ class VisualizerActivity : Activity() {
     private val graphs = mutableMapOf<String, BandGraphView>()
     private lateinit var overall: TextView
     private lateinit var output: TextView
+    private lateinit var melodyOutputGraph: MelodyOutputGraphView
+    private lateinit var melodyOutputSummary: TextView
     private var receiverRegistered = false
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == MelodyEngine.ACTION_MELODY_HAPTIC) {
+                val kind = intent.getStringExtra(MelodyEngine.EXTRA_MELODY_KIND).orEmpty()
+                val duration = intent.getLongExtra(MelodyEngine.EXTRA_MELODY_DURATION, 0L)
+                val strength = intent.getIntExtra(MelodyEngine.EXTRA_MELODY_STRENGTH, 0)
+                melodyOutputGraph.push(kind, duration, strength)
+                melodyOutputSummary.text = "خروجی آخر: ${kindLabel(kind)} • ${duration}ms • شدت ${strength}%"
+                return
+            }
             val levels = intent?.getIntArrayExtra(BassCaptureService.EXTRA_BANDS) ?: return
             val states = intent.getIntArrayExtra(BassCaptureService.EXTRA_HAPTIC_STATE) ?: IntArray(levels.size)
             val durations = intent.getLongArrayExtra(BassCaptureService.EXTRA_HAPTIC_DURATION) ?: LongArray(levels.size)
@@ -128,7 +138,29 @@ class VisualizerActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
         }
         summary.addView(output)
-        root.addView(summary, margin(bottom = 14))
+        root.addView(summary, margin(bottom = 10))
+
+        val melodyCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(panel, 15)
+        }
+        melodyCard.addView(TextView(this).apply {
+            text = "SMART MELODY OUTPUT"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        melodyOutputGraph = MelodyOutputGraphView(this)
+        melodyCard.addView(melodyOutputGraph, LinearLayout.LayoutParams(-1, dp(72)))
+        melodyOutputSummary = TextView(this).apply {
+            text = "در انتظار ویبره‌های Smart Melody"
+            textSize = 11f
+            setTextColor(muted)
+            setPadding(0, dp(4), 0, 0)
+        }
+        melodyCard.addView(melodyOutputSummary)
+        root.addView(melodyCard, margin(bottom = 14))
 
         BassSettings.profiles.forEachIndexed { index, band ->
             val card = LinearLayout(this).apply {
@@ -230,7 +262,9 @@ class VisualizerActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (!receiverRegistered) {
-            val filter = IntentFilter(BassCaptureService.ACTION_LEVEL)
+            val filter = IntentFilter(BassCaptureService.ACTION_LEVEL).apply {
+                addAction(MelodyEngine.ACTION_MELODY_HAPTIC)
+            }
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
             else {
                 @Suppress("DEPRECATION")
@@ -246,6 +280,14 @@ class VisualizerActivity : Activity() {
             receiverRegistered = false
         }
         super.onPause()
+    }
+
+    private fun kindLabel(kind: String): String = when (kind) {
+        "bass" -> "ضرب اصلی بیس"
+        "bass_sustain" -> "بیس کشیده"
+        "accent" -> "اکسنت"
+        "texture" -> "بافت فرعی"
+        else -> kind.ifBlank { "ویبره" }
     }
 
     private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
@@ -369,6 +411,62 @@ private class BandGraphView(
             val paint = when { mark.merged && mark.durationMs <= 140L -> distortionPaint; mark.merged -> mergedPaint; mark.played -> playedPaint; else -> silentPaint }
             canvas.drawRoundRect(xLeft, laneTop, xRight.coerceAtLeast(xLeft + dp(2)), laneBottom, dp(3).toFloat(), dp(3).toFloat(), paint)
         }
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+}
+
+
+private class MelodyOutputGraphView(context: Context) : View(context) {
+    private data class Mark(val time: Long, val durationMs: Long, val kind: String, val strength: Int)
+    private val marks = mutableListOf<Mark>()
+    private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(54, 61, 76)
+        strokeWidth = 1f
+    }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(155, 163, 178)
+        textSize = dp(9).toFloat()
+    }
+    private val paints = mapOf(
+        "bass" to Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(64, 210, 170) },
+        "bass_sustain" to Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(90, 174, 245) },
+        "accent" to Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(245, 184, 75) },
+        "texture" to Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(190, 145, 255) }
+    )
+
+    fun push(kind: String, durationMs: Long, strength: Int) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        marks.add(Mark(now, durationMs.coerceIn(10L, 320L), kind, strength.coerceIn(0, 100)))
+        marks.removeAll { now - it.time > 8000L }
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val left = dp(2).toFloat()
+        val right = width - dp(2).toFloat()
+        val top = dp(5).toFloat()
+        val bottom = height - dp(5).toFloat()
+        for (i in 1..3) {
+            val x = left + (right - left) * i / 4f
+            canvas.drawLine(x, top, x, bottom, grid)
+        }
+        canvas.drawLine(left, bottom, right, bottom, grid)
+        val now = android.os.SystemClock.elapsedRealtime()
+        marks.removeAll { now - it.time > 8000L }
+        marks.forEach { mark ->
+            val age = (now - mark.time).coerceAtLeast(0L)
+            val x = right - age / 8000f * (right - left)
+            val barWidth = (mark.durationMs / 8000f * (right - left)).coerceAtLeast(dp(5).toFloat())
+            val barHeight = dp(8) + (bottom - top - dp(8)) * mark.strength / 100f
+            val paint = paints[mark.kind] ?: paints.getValue("texture")
+            canvas.drawRoundRect(
+                (x - barWidth).coerceAtLeast(left), bottom - barHeight,
+                x.coerceAtLeast(left + dp(2)), bottom, dp(3).toFloat(), dp(3).toFloat(), paint
+            )
+        }
+        if (marks.isEmpty()) canvas.drawText("NO SMART MELODY OUTPUT YET", left, height / 2f, textPaint)
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
