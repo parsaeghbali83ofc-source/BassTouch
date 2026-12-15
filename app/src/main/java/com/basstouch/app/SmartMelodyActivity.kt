@@ -1,6 +1,12 @@
 package com.basstouch.app
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -23,6 +29,12 @@ class SmartMelodyActivity : Activity() {
     private lateinit var titleInput: EditText
     private lateinit var artistInput: EditText
     private lateinit var trackLabel: TextView
+    private lateinit var analysisLabel: TextView
+    private lateinit var generateButton: Button
+    private val requestCapture = 7710
+    private val requestAudio = 7711
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val refreshTask = object : Runnable { override fun run() { refreshTrack(); refreshAnalysis(); uiHandler.postDelayed(this, 1000L) } }
     private lateinit var list: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,8 +70,12 @@ class SmartMelodyActivity : Activity() {
         })
 
         val prefs = BassSettings.prefs(this)
+        root.addView(Button(this).apply {
+            text = "اتصال به موسیقی و شروع تحلیل"
+            setOnClickListener { connectAndAnalyze() }
+        }, params(bottom = 8))
         val metaButton = Button(this).apply {
-            text = "فعال‌سازی تشخیص نام آهنگ"
+            text = "تشخیص خودکار نام آهنگ (اختیاری)"
             setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         }
         root.addView(metaButton, params(bottom = 8))
@@ -70,6 +86,8 @@ class SmartMelodyActivity : Activity() {
             setPadding(0, dp(8), 0, dp(8))
         }
         root.addView(trackLabel)
+        analysisLabel = TextView(this).apply { text = "تحلیل: هنوز صدایی دریافت نشده"; textSize = 12f; setTextColor(muted); setPadding(0, 0, 0, dp(12)) }
+        root.addView(analysisLabel)
         titleInput = EditText(this).apply {
             hint = "نام آهنگ (در صورت تشخیص‌ندادن خودکار)"
             setText(prefs.getString("melody_manual_title", ""))
@@ -120,18 +138,22 @@ class SmartMelodyActivity : Activity() {
             })
         }, params(bottom = 12))
 
-        root.addView(Button(this).apply {
-            text = "تولید ۳ برداشت از تحلیل زنده"
+        generateButton = Button(this).apply {
+            text = "تولید ۳ برداشت"
             setOnClickListener {
                 prefs.edit().putString("melody_manual_title", titleInput.text.toString().trim())
                     .putString("melody_manual_artist", artistInput.text.toString().trim()).apply()
+                MelodyEngine.persistSession(this@SmartMelodyActivity)
+                val frames = MelodyEngine.analysisFrameCount(this@SmartMelodyActivity)
                 val count = MelodyEngine.generateCandidates(this@SmartMelodyActivity)
                 android.widget.Toast.makeText(this@SmartMelodyActivity,
-                    if (count > 0) "سه برداشت ساخته شد" else "ابتدا چند ثانیه موسیقی را در حالت Smart Melody پخش کن",
+                    if (count > 0) "سه برداشت ساخته شد" else "هنوز داده کافی نیست؛ دریافت موسیقی را ادامه بده. فریم‌های تحلیل: $frames",
                     android.widget.Toast.LENGTH_LONG).show()
                 refreshPatterns()
+                refreshAnalysis()
             }
-        }, params(bottom = 8))
+        }
+        root.addView(generateButton, params(bottom = 8))
         root.addView(TextView(this).apply {
             text = "نسخه تأییدشده، مبنای ساخت دو برداشت قوی‌تر و ملایم‌تر می‌شود. داده‌های تحلیل و کتابخانه ملودی جداگانه و فقط روی گوشی ذخیره می‌شوند."
             textSize = 11f
@@ -147,6 +169,58 @@ class SmartMelodyActivity : Activity() {
         super.onResume()
         refreshTrack()
         refreshPatterns()
+        uiHandler.removeCallbacks(refreshTask)
+        uiHandler.post(refreshTask)
+    }
+
+    override fun onPause() {
+        uiHandler.removeCallbacks(refreshTask)
+        super.onPause()
+    }
+
+    private fun connectAndAnalyze() {
+        val prefs = BassSettings.prefs(this)
+        prefs.edit().putString("operation_mode", "smart_melody").putBoolean(BassCaptureService.KEY_HAPTIC, true).apply()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), requestAudio)
+            return
+        }
+        requestCapturePermission()
+    }
+
+    private fun requestCapturePermission() {
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        @Suppress("DEPRECATION")
+        startActivityForResult(manager.createScreenCaptureIntent(), requestCapture)
+    }
+
+    @Deprecated("MediaProjection consent callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == requestCapture && resultCode == RESULT_OK && data != null) {
+            val serviceIntent = Intent(this, BassCaptureService::class.java).apply {
+                action = BassCaptureService.ACTION_START
+                putExtra(BassCaptureService.EXTRA_RESULT_CODE, resultCode)
+                putExtra(BassCaptureService.EXTRA_RESULT_DATA, data)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent) else startService(serviceIntent)
+            analysisLabel.text = "اتصال برقرار شد؛ حالا موسیقی را پخش کن."
+        } else if (requestCode == requestCapture) {
+            analysisLabel.text = "مجوز دریافت صدای موسیقی داده نشد."
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == requestAudio && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) requestCapturePermission()
+        else if (requestCode == requestAudio) analysisLabel.text = "برای دریافت صدای موسیقی، مجوز ضبط صدا لازم است."
+    }
+
+    private fun refreshAnalysis() {
+        val frames = MelodyEngine.analysisFrameCount(this)
+        analysisLabel.text = if (frames >= 5) "تحلیل زنده فعال است • $frames فریم دریافت شده" else "در انتظار دریافت صدا • $frames فریم؛ دکمه اتصال را بزن و موسیقی را پخش کن."
+        generateButton.isEnabled = frames >= 5
+        generateButton.alpha = if (generateButton.isEnabled) 1f else 0.55f
     }
 
     private fun refreshTrack() {
@@ -156,8 +230,8 @@ class SmartMelodyActivity : Activity() {
         val artist = media.second.ifBlank { prefs.getString("melody_manual_artist", "").orEmpty() }
         trackLabel.text = "آهنگ فعلی: " + (title.ifBlank { "در انتظار دریافت اطلاعات رسانه" }) +
             if (artist.isNotBlank()) " — $artist" else ""
-        if (media.first.isNotBlank()) titleInput.setText(media.first)
-        if (media.second.isNotBlank()) artistInput.setText(media.second)
+        if (media.first.isNotBlank() && !titleInput.hasFocus()) titleInput.setText(media.first)
+        if (media.second.isNotBlank() && !artistInput.hasFocus()) artistInput.setText(media.second)
     }
 
     private fun refreshPatterns() {
