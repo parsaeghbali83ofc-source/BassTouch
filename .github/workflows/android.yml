@@ -1,9 +1,9 @@
 name: Build BassTouch APK
-# v0.9 private adaptive Smart profiles and high-frequency distortion haptics
+# v1.0 live Smart Melody engine, adaptive variants and local learning library
 
 on:
   push:
-    branches: [ "main", "v0.2-manual-controls", "v0.3-beat-detection", "v0.4-dual-haptics", "v0.5-refined-patterns", "v0.6-visualizer-dynamic-thud", "v0.7-dynamic-sustain-haptic-timeline", "v0.8-smart-beat-queue-ux", "v0.9-smart-adaptive-distortion" ]
+    branches: [ "main", "v0.2-manual-controls", "v0.3-beat-detection", "v0.4-dual-haptics", "v0.5-refined-patterns", "v0.6-visualizer-dynamic-thud", "v0.7-dynamic-sustain-haptic-timeline", "v0.8-smart-beat-queue-ux", "v0.9-smart-adaptive-distortion", "v1.0-smart-melody-engine" ]
   workflow_dispatch:
 
 permissions:
