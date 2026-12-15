@@ -163,7 +163,14 @@ object MelodyEngine {
         BassSettings.prefs(context).edit().putString("session_$activeKey", arr.toString()).apply()
     }
 
-    fun analysisFrameCount(context: Context): Int {\n        val prefs = BassSettings.prefs(context)\n        val key = prefs.getString("melody_current_key", "").orEmpty()\n        val raw = prefs.getString("session_$key", "[]") ?: "[]"\n        return try { JSONArray(raw).length() } catch (_: Exception) { 0 }\n    }\n\n    fun generateCandidates(context: Context): Int {
+    fun analysisFrameCount(context: Context): Int {
+        val prefs = BassSettings.prefs(context)
+        val key = prefs.getString("melody_current_key", "").orEmpty()
+        val raw = prefs.getString("session_$key", "[]") ?: "[]"
+        return try { JSONArray(raw).length() } catch (_: Exception) { 0 }
+    }
+
+    fun generateCandidates(context: Context): Int {
         val prefs = BassSettings.prefs(context)
         val key = prefs.getString("melody_current_key", "").orEmpty()
         if (key.isBlank()) return 0
