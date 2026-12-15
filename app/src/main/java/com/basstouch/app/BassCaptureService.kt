@@ -273,23 +273,12 @@ class BassCaptureService : Service() {
     private fun createBeatEffect(v: Vibrator, style: String, duration: Long, amplitude: Int, strength: Int): VibrationEffect {
         val a = amplitude.coerceIn(1, 255)
         return when {
-            style == "double_tap" -> VibrationEffect.createWaveform(
-                longArrayOf(0, duration.coerceAtMost(90), 55, duration.coerceAtMost(90)),
-                intArrayOf(0, a, 0, (a * 0.78).toInt().coerceAtLeast(1)), -1)
             style == "triple_tap" -> VibrationEffect.createWaveform(
                 longArrayOf(0, 28, 38, 28, 38, 28),
-                intArrayOf(0, a, 0, (a * 0.82).toInt(), 0, (a * 0.65).toInt()), -1)
-            style == "heartbeat" -> VibrationEffect.createWaveform(
-                longArrayOf(0, 75, 65, 145),
-                intArrayOf(0, a, 0, (a * 0.82).toInt().coerceAtLeast(1)), -1)
-            style == "rising" || style == "quick_rise" -> VibrationEffect.createWaveform(
-                longArrayOf(0, 35, 25, 85),
-                intArrayOf(0, (a * 0.35).toInt().coerceAtLeast(1), 0, a), -1)
+                intArrayOf(0, a, 0, (a * 0.82).toInt().coerceAtLeast(1), 0, (a * 0.65).toInt().coerceAtLeast(1)), -1)
             style == "waveform" -> VibrationEffect.createWaveform(
-                longArrayOf(0, 45, 50, 45), intArrayOf(0, a, 0, (a * 0.7).toInt().coerceAtLeast(1)), -1)
-            style == "soft_tap" -> VibrationEffect.createOneShot(duration, (a * 0.45).toInt().coerceAtLeast(1))
-            style == "thud" -> VibrationEffect.createOneShot(duration.coerceAtLeast(65), a)
-            style == "tick" || style == "click" -> VibrationEffect.createOneShot(duration.coerceAtMost(45), a)
+                longArrayOf(0, duration, 35, duration / 2),
+                intArrayOf(0, a, 0, (a * 0.65).toInt().coerceAtLeast(1)), -1)
             style.startsWith("primitive_") && Build.VERSION.SDK_INT >= 30 -> {
                 val primitive = style.removePrefix("primitive_").toIntOrNull()
                 if (primitive != null && v.arePrimitivesSupported(primitive).firstOrNull() == true)
@@ -309,8 +298,20 @@ class BassCaptureService : Service() {
             "slow_pulse" -> VibrationEffect.createWaveform(
                 longArrayOf(0, 800, 350),
                 intArrayOf(0, a, 0), 0)
+            "sine_wave" -> createSineWaveform(a, 1, 0)
             else -> VibrationEffect.createWaveform(longArrayOf(0, 1000), intArrayOf(0, a), 0)
         }
+    }
+
+    private fun createSineWaveform(amplitude: Int, cycles: Int, repeatIndex: Int): VibrationEffect {
+        val stepsPerCycle = 24
+        val totalSteps = stepsPerCycle * cycles.coerceAtLeast(1)
+        val timings = LongArray(totalSteps) { 50L }
+        val amplitudes = IntArray(totalSteps) { index ->
+            val phase = 2.0 * PI * (index % stepsPerCycle) / stepsPerCycle - PI / 2.0
+            (amplitude * ((kotlin.math.sin(phase) + 1.0) / 2.0)).toInt().coerceIn(0, 255)
+        }
+        return VibrationEffect.createWaveform(timings, amplitudes, repeatIndex)
     }
 
     private fun stopCapture() {
