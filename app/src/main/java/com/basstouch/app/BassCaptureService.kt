@@ -229,7 +229,7 @@ class BassCaptureService : Service() {
         // Never interrupt a beat cluster already sent to the single actuator.
         // New detections remain visible as detected-but-not-played in the visualizer.
         if (beatCandidates.isNotEmpty() && now < state.beatUntil) {
-            sustainActive.indices.filter { sustainActive[it] }.forEach { visualState[it] = 5 }
+            sustainActive.indices.filter { sustainActive[it] }.forEach { if (visualState[it] == 0) visualState[it] = 5 }
             return 0
         }
 
