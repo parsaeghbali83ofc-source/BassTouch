@@ -167,7 +167,8 @@ class MainActivity : Activity() {
             if (selected == "smart_melody") {
                 modePrefs.edit().putBoolean(BassCaptureService.KEY_HAPTIC, true).apply()
                 hapticSwitch.isChecked = true
-            }\n            hapticSwitch.isEnabled = selected != "smart_melody"
+            }
+            hapticSwitch.isEnabled = selected != "smart_melody"
             intensityBar.isEnabled = true
         }
         page.addView(modeGroup, marginParams(bottom = 8))
