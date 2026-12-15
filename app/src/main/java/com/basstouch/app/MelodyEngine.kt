@@ -19,6 +19,7 @@ data class MelodyPattern(
     val parentId: String?,
     val generation: Int,
     val approved: Boolean,
+    val selected: Boolean,
     val events: List<MelodyEvent>
 )
 
@@ -29,6 +30,11 @@ object MelodyEngine {
     private var previousEnergy = 0
     private var lastPulseAt = 0L
     private var frameCounter = 0
+    private var trackStartPosition = 0L
+    private var cachedPatternId = ""
+    private var cachedPatternEvents: List<MelodyEvent> = emptyList()
+    private var lastSelectedEventAt = -1L
+    private var lastPlaybackPosition = -1L
     private val session = mutableListOf<String>()
 
     fun currentMedia(context: Context): Pair<String, String> {
@@ -74,6 +80,12 @@ object MelodyEngine {
             persistSession(context)
             activeKey = key
             session.clear()
+            trackStartPosition = prefs.getLong("session_start_$key", currentPlaybackPosition(context).coerceAtLeast(0L))
+            prefs.edit().putLong("session_start_$key", trackStartPosition).apply()
+            cachedPatternId = ""
+            cachedPatternEvents = emptyList()
+            lastSelectedEventAt = -1L
+            lastPlaybackPosition = -1L
             val saved = prefs.getString("session_$key", "[]") ?: "[]"
             try { val arr = JSONArray(saved); for (i in 0 until arr.length()) session.add(arr.getString(i)) } catch (_: Exception) {}
             previousEnergy = 0
@@ -212,7 +224,9 @@ object MelodyEngine {
             if (item.optString("id") == id) { item.put("approved", true); selected = item }
             else item.put("approved", false).put("selected", false)
         }
-        val parent = selected ?: return 0\n        parent.put("selected", true)\n        BassSettings.prefs(context).edit().putString("active_pattern_$key", id).apply()
+        val parent = selected ?: return 0
+        parent.put("selected", true)
+        BassSettings.prefs(context).edit().putString("active_pattern_$key", id).apply()
         val events = readEvents(parent)
         val generation = parent.optInt("generation", 1) + 1
         list.put(patternJson("قوی‌تر", id, generation, transform(events, 1.20, 1.10, "strong")))
@@ -229,11 +243,22 @@ object MelodyEngine {
         return (0 until list.length()).mapNotNull { i ->
             val item = list.optJSONObject(i) ?: return@mapNotNull null
             MelodyPattern(item.optString("id"), item.optString("name"), item.optString("parent").ifBlank { null },
-                item.optInt("generation", 1), item.optBoolean("approved"), readEvents(item))
+                item.optInt("generation", 1), item.optBoolean("approved"), item.optBoolean("selected"), readEvents(item))
         }
     }
 
-    fun selectPattern(context: Context, key: String, id: String) {\n        val library = readLibrary(context)\n        val list = library.optJSONArray(key) ?: return\n        for (i in 0 until list.length()) {\n            val item = list.optJSONObject(i) ?: continue\n            item.put("selected", item.optString("id") == id)\n        }\n        writeLibrary(context, library)\n        BassSettings.prefs(context).edit().putString("active_pattern_$key", id).apply()\n    }\n\n    fun deletePattern(context: Context, key: String, id: String) {
+    fun selectPattern(context: Context, key: String, id: String) {
+        val library = readLibrary(context)
+        val list = library.optJSONArray(key) ?: return
+        for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            item.put("selected", item.optString("id") == id)
+        }
+        writeLibrary(context, library)
+        BassSettings.prefs(context).edit().putString("active_pattern_$key", id).apply()
+    }
+
+    fun deletePattern(context: Context, key: String, id: String) {
         val library = readLibrary(context)
         val old = library.optJSONArray(key) ?: return
         val next = JSONArray()
@@ -243,6 +268,11 @@ object MelodyEngine {
         }
         library.put(key, next)
         writeLibrary(context, library)
+        if (BassSettings.prefs(context).getString("active_pattern_$key", "") == id) {
+            BassSettings.prefs(context).edit().remove("active_pattern_$key").apply()
+            cachedPatternId = ""
+            cachedPatternEvents = emptyList()
+        }
     }
 
     fun preview(context: Context, pattern: MelodyPattern) {
