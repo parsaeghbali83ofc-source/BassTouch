@@ -148,11 +148,17 @@ class BassCaptureService : Service() {
                         previousHighLevel = raw.getOrNull(4) ?: 0.0
                         val hapticStates = IntArray(raw.size)
                         val hapticDurations = LongArray(raw.size)
-                        val mergedCount = applyHaptics(beatLevels, noiseFloor, peakSinceBeat, armed, lastBeatAt,
-                            sustainSince, sustainActive, hapticState, hapticStates, hapticDurations, beatTimes, smartBpms, smartConfidence)
+                        val operationMode = BassSettings.prefs(this@BassCaptureService).getString("operation_mode", "smart_beat") ?: "smart_beat"
+                        val mergedCount = if (operationMode == "smart_melody") {
+                            MelodyEngine.processFrame(this@BassCaptureService, beatLevels, vibrator)
+                            0
+                        } else {
+                            applyHaptics(beatLevels, noiseFloor, peakSinceBeat, armed, lastBeatAt,
+                                sustainSince, sustainActive, hapticState, hapticStates, hapticDurations, beatTimes, smartBpms, smartConfidence)
+                        }
                         val fxPrefs = BassSettings.prefs(this@BassCaptureService)
                         val fxNow = System.currentTimeMillis()
-                        val fxEnabled = fxPrefs.getBoolean("high_fx_enabled", true) &&
+                        val fxEnabled = operationMode != "smart_melody" && fxPrefs.getBoolean("high_fx_enabled", true) &&
                             BassSettings.enabled(fxPrefs, "high") && BassSettings.beatEnabled(fxPrefs, "high")
                         val fxThreshold = fxPrefs.getInt("high_fx_threshold", 7).coerceIn(3, 24)
                         if (fxEnabled && mergedCount == 0 && fxNow >= hapticState.beatUntil && highFlux >= fxThreshold &&
@@ -231,7 +237,7 @@ class BassCaptureService : Service() {
             // Sustain detector: threshold crossing must persist for the hold
             // duration; a lower release threshold prevents rapid on/off chatter.
             if (BassSettings.sustainEnabled(prefs, band.id)) {
-                val smartSustain = prefs.getBoolean("band_${band.id}_smart_accepted", false)
+                val smartSustain = prefs.getString("operation_mode", "smart_beat") == "smart_beat" && prefs.getBoolean("band_${band.id}_smart_accepted", false)
                 val sustainThreshold = BassSettings.sustainThreshold(prefs, band.id).coerceIn(1, 100).toDouble() * if (smartSustain) 0.88 else 1.0
                 if (level >= sustainThreshold) {
                     if (sustainSince[i] == 0L) sustainSince[i] = now
@@ -248,7 +254,7 @@ class BassCaptureService : Service() {
             }
 
             // Beat detector from v0.3, independently armed for every band.
-            val smartAccepted = prefs.getBoolean("band_${band.id}_smart_accepted", false)
+            val smartAccepted = prefs.getString("operation_mode", "smart_beat") == "smart_beat" && prefs.getBoolean("band_${band.id}_smart_accepted", false)
             val smartGain = prefs.getInt("band_${band.id}_smart_gain", 100).coerceIn(50, 200) / 100.0
             val baseThreshold = BassSettings.threshold(prefs, band.id).toDouble() * if (smartAccepted) 0.78 else 1.0
             val baseSensitivity = prefs.getInt("band_${band.id}_beat_sensitivity", 7).coerceIn(1, 40).toDouble() * if (smartAccepted) 0.72 else 1.0
@@ -523,6 +529,7 @@ class BassCaptureService : Service() {
     }
 
     private fun stopCapture() {
+        try { MelodyEngine.persistSession(this) } catch (_: Exception) {}
         running = false
         try { audioRecord?.stop() } catch (_: Exception) {}
         try { captureThread?.join(500) } catch (_: Exception) {}
@@ -597,7 +604,7 @@ private object BassFft {
         val globalGain = prefs.getInt("global_gain", 100).coerceIn(0, 300) / 100.0
         return BassSettings.profiles.map { band ->
             if (!BassSettings.enabled(prefs, band.id)) return@map 0.0
-            val smart = prefs.getBoolean("band_${band.id}_smart_accepted", false)
+            val smart = prefs.getString("operation_mode", "smart_beat") == "smart_beat" && prefs.getBoolean("band_${band.id}_smart_accepted", false)
             val rangeFactor = if (smart) 1.06 else 1.0
             val first = ceil(BassSettings.low(prefs, band).toDouble() / rangeFactor * n / sampleRate).toInt().coerceAtLeast(1)
             val last = floor(BassSettings.high(prefs, band).toDouble() * rangeFactor * n / sampleRate).toInt().coerceAtMost(n / 2 - 1)
