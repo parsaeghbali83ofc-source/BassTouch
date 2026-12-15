@@ -61,3 +61,10 @@ The app offers generic one-shot and waveform patterns, plus device-supported vib
 - Stale repeating output is cancelled if the audio capture stream stalls.
 
 Smart Beat uses rolling per-band intervals and phase-based assistance; the accepted tempo remains independently controlled for each band.
+
+
+## v0.9 — Smart adaptive and distortion haptics
+- Per-band Smart Gain and isolated adaptive DSP overrides that leave manual deep settings untouched.
+- Smart adaptation of band range, gain, threshold, sensitivity, response curve, cooldown, beat intensity, sustain threshold/hold, beat style, and tail.
+- Independent high-frequency transient detector for synth and harsh/distorted attacks.
+- Short aggressive cross-rhythm distortion pattern; visualizer marks these events distinctly.
