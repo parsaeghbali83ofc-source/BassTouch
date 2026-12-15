@@ -31,9 +31,21 @@ object BassSettings {
     fun threshold(p: SharedPreferences, id: String) = p.getInt("band_${id}_threshold", 8)
     fun beatSensitivity(p: SharedPreferences, id: String) = p.getInt("band_${id}_beat_sensitivity", 7)
     fun curve(p: SharedPreferences, id: String) = p.getInt("band_${id}_curve", 100) / 100f
+
+    // Keep v0.3's style and duration as the migration defaults for Beat mode.
     fun style(p: SharedPreferences, b: BandProfile) = p.getString("band_${b.id}_style", b.defaultStyle) ?: b.defaultStyle
+    fun beatStyle(p: SharedPreferences, b: BandProfile) =
+        p.getString("band_${b.id}_beat_style", style(p, b)) ?: style(p, b)
+    fun beatIntensity(p: SharedPreferences, id: String) = p.getInt("band_${id}_beat_intensity", 100)
     fun duration(p: SharedPreferences, id: String) = p.getInt("band_${id}_duration", 55)
+    fun beatDuration(p: SharedPreferences, id: String) = p.getInt("band_${id}_beat_duration", duration(p, id))
     fun cooldown(p: SharedPreferences, id: String) = p.getInt("band_${id}_cooldown", 85)
+
+    fun sustainEnabled(p: SharedPreferences, id: String) = p.getBoolean("band_${id}_sustain_enabled", false)
+    fun sustainThreshold(p: SharedPreferences, id: String) = p.getInt("band_${id}_sustain_threshold", 70)
+    fun sustainIntensity(p: SharedPreferences, id: String) = p.getInt("band_${id}_sustain_intensity", 45)
+    fun sustainStyle(p: SharedPreferences, id: String) = p.getString("band_${id}_sustain_style", "steady") ?: "steady"
+    fun sustainHold(p: SharedPreferences, id: String) = p.getInt("band_${id}_sustain_hold", 220)
 
     fun reset(context: Context) {
         prefs(context).edit().clear().apply()
