@@ -178,8 +178,6 @@ class SettingsActivity : Activity() {
             BassSettings.beatSensitivity(prefs, b.id), "%")
         addSeekTo(card, "Response curve", "توان منحنی؛ 100 یعنی خطی", "band_${b.id}_curve", 25, 300,
             (BassSettings.curve(prefs, b.id) * 100).toInt(), "%")
-        addSeekTo(card, "مدت پالس", "طول هر پاسخ لمسی", "band_${b.id}_duration", 10, 250,
-            BassSettings.duration(prefs, b.id), "ms")
         addSeekTo(card, "حداقل فاصله ضرب", "برای جلوگیری از تریگرهای خیلی نزدیک؛ ریتم را تعیین نمی‌کند", "band_${b.id}_cooldown", 60, 800,
             BassSettings.cooldown(prefs, b.id), "ms")
 
@@ -245,7 +243,9 @@ class SettingsActivity : Activity() {
             "double_tap" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 55, 55, 55), intArrayOf(0, a, 0, (a * 0.78).toInt()), -1)
             "triple_tap" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 28, 38, 28, 38, 28), intArrayOf(0, a, 0, (a * 0.82).toInt(), 0, (a * 0.65).toInt()), -1)
             "heartbeat" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 75, 65, 145), intArrayOf(0, a, 0, (a * 0.82).toInt()), -1)
-            "rising" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 35, 25, 85), intArrayOf(0, (a * 0.35).toInt().coerceAtLeast(1), 0, a), -1)
+            "rising", "quick_rise" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 35, 25, 85), intArrayOf(0, (a * 0.35).toInt().coerceAtLeast(1), 0, a), -1)
+            "waveform" -> android.os.VibrationEffect.createWaveform(longArrayOf(0, 45, 50, 45), intArrayOf(0, a, 0, (a * 0.7).toInt()), -1)
+            "click", "tick" -> android.os.VibrationEffect.createOneShot(duration.coerceAtMost(45), a)
             "soft_tap" -> android.os.VibrationEffect.createOneShot(duration, (a * 0.45).toInt().coerceAtLeast(1))
             else -> android.os.VibrationEffect.createOneShot(duration, a)
         }
@@ -273,7 +273,11 @@ class SettingsActivity : Activity() {
             "دو ضربه" to "double_tap",
             "سه ضربه" to "triple_tap",
             "ضربان قلب" to "heartbeat",
-            "اوج‌گیرنده" to "rising"
+            "اوج‌گیرنده" to "rising",
+            "کلیک کوتاه" to "click",
+            "تیک" to "tick",
+            "اوج سریع" to "quick_rise",
+            "موج" to "waveform"
         )
         options.addAll(availableStyles().filter { it.second.startsWith("primitive_") })
         return options
