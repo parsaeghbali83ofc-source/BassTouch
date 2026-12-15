@@ -70,7 +70,7 @@ object MelodyEngine {
         return title to artist
     }
 
-    fun processFrame(context: Context, levels: IntArray, vibrator: Vibrator?) {
+    fun processFrame(context: Context, levels: IntArray, vibrator: Vibrator?, playHaptics: Boolean = true) {
         val prefs = BassSettings.prefs(context)
         val identity = trackIdentity(context)
         val key = (identity.first + "|" + identity.second).lowercase().hashCode().toUInt().toString(16)
@@ -106,7 +106,7 @@ object MelodyEngine {
         frameCounter++
         if (frameCounter % 8 == 0) persistSession(context)
 
-        if (prefs.getBoolean(BassCaptureService.KEY_HAPTIC, true) && vibrator != null) {
+        if (playHaptics && prefs.getBoolean(BassCaptureService.KEY_HAPTIC, true) && vibrator != null) {
             val activeId = prefs.getString("active_pattern_$key", "").orEmpty()
             val playbackPosition = currentPlaybackPosition(context)
             if (activeId.isNotBlank() && playbackPosition >= 0L) {
@@ -163,7 +163,7 @@ object MelodyEngine {
         BassSettings.prefs(context).edit().putString("session_$activeKey", arr.toString()).apply()
     }
 
-    fun generateCandidates(context: Context): Int {
+    fun analysisFrameCount(context: Context): Int {\n        val prefs = BassSettings.prefs(context)\n        val key = prefs.getString("melody_current_key", "").orEmpty()\n        val raw = prefs.getString("session_$key", "[]") ?: "[]"\n        return try { JSONArray(raw).length() } catch (_: Exception) { 0 }\n    }\n\n    fun generateCandidates(context: Context): Int {
         val prefs = BassSettings.prefs(context)
         val key = prefs.getString("melody_current_key", "").orEmpty()
         if (key.isBlank()) return 0
