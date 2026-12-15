@@ -155,7 +155,7 @@ class BassCaptureService : Service() {
                         val fxEnabled = fxPrefs.getBoolean("high_fx_enabled", true) &&
                             BassSettings.enabled(fxPrefs, "high") && BassSettings.beatEnabled(fxPrefs, "high")
                         val fxThreshold = fxPrefs.getInt("high_fx_threshold", 7).coerceIn(3, 24)
-                        if (fxEnabled && mergedCount == 0 && highFlux >= fxThreshold &&
+                        if (fxEnabled && mergedCount == 0 && fxNow >= hapticState.beatUntil && highFlux >= fxThreshold &&
                             (beatLevels.getOrNull(4) ?: 0) >= 9 && fxNow - lastDistortionAt >= 78L) {
                             val fxGain = fxPrefs.getInt("band_high_smart_gain", 100).coerceIn(50, 200) / 100.0
                             val fxStrength = (highFlux * fxGain * fxPrefs.getInt(KEY_INTENSITY, 65) / 65.0).toInt().coerceIn(22, 100)
