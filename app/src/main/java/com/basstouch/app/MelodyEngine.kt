@@ -141,6 +141,9 @@ object MelodyEngine {
             secondaryTimingAdjustments.clear()
             selfHealingObserved = 0
             selfHealingMatched = 0
+            selfHealingCorrections = 0
+            selfHealingCorrectionTotalMs = 0L
+            selfHealingMaxAdjustmentMs = 0L
         }
         prefs.edit()
             .putString("melody_current_title", name.first)
@@ -303,6 +306,13 @@ object MelodyEngine {
         stopPlaybackScheduler()
         playbackExpectedKey = key
         playbackPatternId = id
+        val savedReport = selfHealingReport(context, id)
+        selfHealingObserved = savedReport.samples
+        selfHealingMatched = savedReport.matched
+        selfHealingCorrections = savedReport.corrections
+        selfHealingCorrectionTotalMs = savedReport.correctionTotalMs
+        selfHealingMaxAdjustmentMs = savedReport.maxAdjustmentMs
+        secondaryTimingAdjustments.clear()
         playbackAnchorPosition = -1L
         playbackLastPosition = -1L
         playbackLastEventAbsolute = -1L
