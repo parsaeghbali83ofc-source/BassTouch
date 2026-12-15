@@ -193,7 +193,39 @@ class SettingsActivity : Activity() {
             }
         }
         card.addView(spinner)
+        val testButton = Button(this).apply {
+            text = "آزمایش ویبره این باند"
+            setOnClickListener { testBand(b) }
+        }
+        card.addView(testButton)
         root.addView(card, margin(top = 8, bottom = 10))
+    }
+
+    private fun testBand(band: BandProfile) {
+        if (!vibrator.hasVibrator()) {
+            android.widget.Toast.makeText(this, "ویبره در این دستگاه در دسترس نیست", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val duration = BassSettings.duration(prefs, band.id).coerceIn(10, 250).toLong()
+        val style = BassSettings.style(prefs, band)
+        val effect = try {
+            when {
+                style == "waveform" -> android.os.VibrationEffect.createWaveform(
+                    longArrayOf(0, duration, 35, duration / 2),
+                    intArrayOf(0, 180, 0, 110), -1
+                )
+                style.startsWith("primitive_") && Build.VERSION.SDK_INT >= 30 -> {
+                    val primitive = style.removePrefix("primitive_").toIntOrNull()
+                    if (primitive != null && vibrator.arePrimitivesSupported(primitive).firstOrNull() == true)
+                        android.os.VibrationEffect.startComposition().addPrimitive(primitive, 0.8f).compose()
+                    else android.os.VibrationEffect.createOneShot(duration, 180)
+                }
+                else -> android.os.VibrationEffect.createOneShot(duration, 180)
+            }
+        } catch (_: Exception) {
+            android.os.VibrationEffect.createOneShot(duration, android.os.VibrationEffect.DEFAULT_AMPLITUDE)
+        }
+        vibrator.vibrate(effect)
     }
 
     private fun availableStyles(): List<Pair<String, String>> {
