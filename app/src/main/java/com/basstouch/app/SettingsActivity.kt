@@ -123,7 +123,7 @@ class SettingsActivity : Activity() {
             root.removeAllViews()
             buildSettings()
         }
-        addText("نسخه ۰.۴: دو لایه پاسخ مستقل برای هر باند؛ Beat و Sustain.")
+        addText("نسخه ۰.۶: Visualizer زنده و Thud 2 پویا برای اجرای خوشه‌ای ضرب چند باند.")
     }
 
     private fun addBand(b: BandProfile) {
@@ -240,6 +240,9 @@ class SettingsActivity : Activity() {
     private fun testBeatEffect(style: String, duration: Long, amplitude: Int): android.os.VibrationEffect {
         val a = amplitude.coerceIn(1, 255)
         return when {
+            style == "thud2" -> android.os.VibrationEffect.createWaveform(
+                longArrayOf(0, 26, 20, 26, 20, 26),
+                intArrayOf(0, a, 0, (a * 0.78).toInt().coerceAtLeast(1), 0, (a * 0.58).toInt().coerceAtLeast(1)), -1)
             style == "triple_tap" -> android.os.VibrationEffect.createWaveform(
                 longArrayOf(0, 28, 38, 28, 38, 28),
                 intArrayOf(0, a, 0, (a * 0.82).toInt().coerceAtLeast(1), 0, (a * 0.65).toInt().coerceAtLeast(1)), -1)
@@ -285,6 +288,7 @@ class SettingsActivity : Activity() {
     private fun beatStyles(): List<Pair<String, String>> {
         val options = availableStyles().toMutableList()
         options.add("Triple" to "triple_tap")
+        options.add("Thud 2 (Dynamic)" to "thud2")
         return options
     }
 
