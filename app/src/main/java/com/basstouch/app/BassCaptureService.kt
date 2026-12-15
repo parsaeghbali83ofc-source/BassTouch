@@ -156,9 +156,9 @@ class BassCaptureService : Service() {
                         val hapticStates = IntArray(raw.size)
                         val hapticDurations = LongArray(raw.size)
                         val operationMode = BassSettings.prefs(this@BassCaptureService).getString("operation_mode", "smart_beat") ?: "smart_beat"
-                        // Smart Melody consumes the exact same five-band FFT frame as the EQ.
-                        val melodyLevels = analysisRaw.map { it.toInt().coerceIn(0, 100) }.toIntArray()
-                        MelodyEngine.processFrame(this@BassCaptureService, melodyLevels, vibrator,
+                        // Pass the exact smoothed five-band values broadcast to the EQ.
+                        // Melody Studio must not run a parallel normalization path.
+                        MelodyEngine.processFrame(this@BassCaptureService, levels, vibrator,
                             playHaptics = operationMode == "smart_melody")
                         val mergedCount = if (operationMode == "smart_melody") 0 else
                             applyHaptics(beatLevels, noiseFloor, peakSinceBeat, armed, lastBeatAt,
