@@ -2,7 +2,7 @@ name: Build BassTouch APK
 
 on:
   push:
-    branches: [ "main", "v0.2-manual-controls" ]
+    branches: [ "main", "v0.2-manual-controls", "v0.3-beat-detection" ]
   workflow_dispatch:
 
 permissions:
