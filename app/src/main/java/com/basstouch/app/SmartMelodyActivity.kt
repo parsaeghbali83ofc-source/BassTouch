@@ -40,12 +40,14 @@ class SmartMelodyActivity : Activity() {
         override fun run() {
             refreshTrack()
             refreshAnalysis()
+            refreshPatternReports()
             val key = BassSettings.prefs(this@SmartMelodyActivity).getString("melody_current_key", "").orEmpty()
             if (key != renderedPatternKey) refreshPatterns()
             uiHandler.postDelayed(this, 1000L)
         }
     }
     private lateinit var list: LinearLayout
+    private val patternReportViews = mutableMapOf<String, TextView>()
     private var renderedPatternKey = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -316,6 +318,7 @@ class SmartMelodyActivity : Activity() {
             list.addView(TextView(this).apply { text = "هنوز ملودی ذخیره‌شده‌ای برای این آهنگ وجود ندارد."; setTextColor(muted) })
             return
         }
+        patternReportViews.clear()
         patterns.forEach { pattern ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -332,8 +335,16 @@ class SmartMelodyActivity : Activity() {
                 text = "${pattern.events.size} رویداد لمسی" + (pattern.parentId?.let { "  •  مشتق از نسخه قبلی" } ?: "  •  برداشت اولیه")
                 textSize = 11f
                 setTextColor(muted)
-                setPadding(0, dp(4), 0, dp(8))
+                setPadding(0, dp(4), 0, dp(5))
             })
+            val reportView = TextView(this).apply {
+                textSize = 11f
+                setTextColor(Color.rgb(185, 198, 214))
+                setPadding(0, 0, 0, dp(10))
+            }
+            patternReportViews[pattern.id] = reportView
+            card.addView(reportView)
+            reportView.text = formatSelfHealingReport(pattern.id)
             val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             actions.addView(Button(this@SmartMelodyActivity).apply {
                 text = "انتخاب و اجرای همگام"
@@ -367,6 +378,19 @@ class SmartMelodyActivity : Activity() {
             }, params(top = 5))
             list.addView(card, params(bottom = 9))
         }
+    }
+
+    private fun refreshPatternReports() {
+        if (patternReportViews.isEmpty()) return
+        patternReportViews.forEach { (id, view) -> view.text = formatSelfHealingReport(id) }
+    }
+
+    private fun formatSelfHealingReport(patternId: String): String {
+        val report = MelodyEngine.selfHealingReport(this, patternId)
+        val accuracy = report.accuracyPercent?.let { "$it%" } ?: "هنوز داده کافی نیست"
+        val correctionText = if (report.corrections == 0) "هنوز اصلاحی ثبت نشده" else
+            "${report.corrections} اصلاح • مجموع جابه‌جایی ${report.correctionTotalMs}ms • بیشینه ${report.maxAdjustmentMs}ms"
+        return "دقت هم‌زمانی: $accuracy  •  نمونه: ${report.samples}\n$correctionText"
     }
 
     private fun rounded(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
