@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 
 class SmartBeatActivity : Activity() {
@@ -51,21 +52,21 @@ class SmartBeatActivity : Activity() {
         }
         scroll.addView(root)
         root.addView(TextView(this).apply {
-            text = "BASSTOUCH  /  SMART BEAT"
+            text = "BASSTOUCH  /  SMART ENGINE"
             textSize = 12f
             letterSpacing = 0.14f
             setTextColor(accent)
             typeface = Typeface.DEFAULT_BOLD
         })
         root.addView(TextView(this).apply {
-            text = "Learn the rhythm"
-            textSize = 26f
+            text = "Smart adaptive profile"
+            textSize = 25f
             setTextColor(Color.WHITE)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setPadding(0, dp(5), 0, dp(4))
         })
         root.addView(TextView(this).apply {
-            text = "هر باند فرکانسی جداگانه بررسی می‌شود. پس از چند ضرب، تمپوی تخمینی را می‌بینی؛ فقط با تأیید تو، حساسیت و شدت پاسخ همان باند افزایش پیدا می‌کند."
+            text = "اسمارت برای هر فرکانس پروفایل داخلی خودش را تنظیم می‌کند: گین، آستانه، حساسیت، منحنی پاسخ، بازه تحلیل، کول‌داون، شدت و زمان ضربه. تنظیمات عمیق دستی دست‌نخورده می‌مانند."
             textSize = 12f
             setTextColor(muted)
             setPadding(0, 0, 0, dp(16))
@@ -77,29 +78,18 @@ class SmartBeatActivity : Activity() {
                 setPadding(dp(14), dp(13), dp(14), dp(13))
                 background = rounded(panel, 15)
             }
-            val header = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
-            }
-            header.addView(TextView(this).apply {
+            card.addView(TextView(this).apply {
                 text = band.title.uppercase()
                 textSize = 13f
                 setTextColor(Color.WHITE)
                 typeface = Typeface.DEFAULT_BOLD
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            header.addView(TextView(this).apply {
-                val p = BassSettings.prefs(this@SmartBeatActivity)
-                text = if (BassSettings.enabled(p, band.id) && BassSettings.beatEnabled(p, band.id)) "ACTIVE" else "DISABLED"
-                textSize = 10f
-                setTextColor(if (BassSettings.enabled(p, band.id) && BassSettings.beatEnabled(p, band.id)) accent else muted)
             })
-            card.addView(header)
             val bpm = TextView(this).apply {
                 text = "در انتظار تحلیل موسیقی"
-                textSize = 24f
+                textSize = 23f
                 setTextColor(accent)
                 typeface = Typeface.DEFAULT_BOLD
-                setPadding(0, dp(10), 0, dp(2))
+                setPadding(0, dp(8), 0, dp(2))
             }
             bpmViews[band.id] = bpm
             card.addView(bpm)
@@ -110,18 +100,39 @@ class SmartBeatActivity : Activity() {
             }
             confidenceViews[band.id] = confidence
             card.addView(confidence)
-            val button = Button(this).apply {
-                text = "تأیید و تقویت این باند"
-                setOnClickListener {
-                    val prefs = BassSettings.prefs(this@SmartBeatActivity)
-                    val bpmValue = bpmViews[band.id]?.text?.toString()?.substringBefore(" ")?.toIntOrNull() ?: 0
-                    val acceptedKey = "band_" + band.id + "_smart_accepted"
-                    val bpmKey = "band_" + band.id + "_smart_bpm"
-                    if (prefs.getBoolean(acceptedKey, false)) {
-                        prefs.edit().putBoolean(acceptedKey, false).apply()
-                    } else if (bpmValue in 40..240) {
-                        prefs.edit().putBoolean(acceptedKey, true).putInt(bpmKey, bpmValue).apply()
+
+            val prefs = BassSettings.prefs(this)
+            val initialGain = prefs.getInt("band_${band.id}_smart_gain", 100).coerceIn(50, 200)
+            val gainLabel = TextView(this).apply {
+                text = "SMART GAIN  •  $initialGain%"
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                setPadding(0, dp(12), 0, 0)
+            }
+            card.addView(gainLabel)
+            card.addView(SeekBar(this).apply {
+                max = 150
+                progress = initialGain - 50
+                progressTintList = android.content.res.ColorStateList.valueOf(accent)
+                thumbTintList = android.content.res.ColorStateList.valueOf(accent)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, value: Int, fromUser: Boolean) {
+                        val adjusted = value + 50
+                        gainLabel.text = "SMART GAIN  •  $adjusted%"
+                        if (fromUser) prefs.edit().putInt("band_${band.id}_smart_gain", adjusted).apply()
                     }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+            })
+            val button = Button(this).apply {
+                text = "تأیید و فعال‌سازی پروفایل هوشمند"
+                setOnClickListener {
+                    val bpmValue = bpmViews[band.id]?.text?.toString()?.substringBefore(" ")?.toIntOrNull() ?: 0
+                    val acceptedKey = "band_${band.id}_smart_accepted"
+                    val bpmKey = "band_${band.id}_smart_bpm"
+                    if (prefs.getBoolean(acceptedKey, false)) prefs.edit().putBoolean(acceptedKey, false).apply()
+                    else if (bpmValue in 40..240) prefs.edit().putBoolean(acceptedKey, true).putInt(bpmKey, bpmValue).apply()
                     refreshButton(band.id, bpmValue)
                 }
             }
@@ -132,27 +143,25 @@ class SmartBeatActivity : Activity() {
         }
 
         root.addView(TextView(this).apply {
-            text = "پس از تأیید: در پنجره زمانی تمپوی ذخیره‌شده، حساسیت تشخیص بیشتر و شدت ضرب حدود ۲۵٪ بالاتر می‌رود. این حالت روی باندهای دیگر اثری ندارد."
+            text = "SMART GAIN برای هر باند مستقل است. افکت‌های هارش و دیستورت هم با تشخیص ترنزینت فرکانس بالا و الگوی ضربه خشن متقاطع اجرا می‌شوند."
             textSize = 11f
             setTextColor(muted)
-            setPadding(dp(2), dp(6), dp(2), 0)
+            setPadding(dp(2), dp(8), dp(2), 0)
         })
         setContentView(scroll)
     }
 
     private fun refreshButton(id: String, bpm: Int) {
-        val acceptedKey = "band_" + id + "_smart_accepted"
-        val accepted = BassSettings.prefs(this).getBoolean(acceptedKey, false)
         val prefs = BassSettings.prefs(this)
-        val bandActive = prefs.getBoolean("band_" + id + "_enabled", true) &&
-            prefs.getBoolean("band_" + id + "_beat_enabled", true)
+        val accepted = prefs.getBoolean("band_${id}_smart_accepted", false)
+        val active = prefs.getBoolean("band_${id}_enabled", true) && prefs.getBoolean("band_${id}_beat_enabled", true)
         actionButtons[id]?.apply {
             text = when {
-                accepted -> "تقویت فعال است  •  لغو"
-                !bandActive -> "ابتدا Beat این باند را در Equalizer فعال کن"
-                else -> "تأیید و تقویت این باند"
+                accepted -> "پروفایل هوشمند فعال است  •  لغو"
+                !active -> "ابتدا Beat این باند را در Equalizer فعال کن"
+                else -> "تأیید و فعال‌سازی پروفایل هوشمند"
             }
-            isEnabled = accepted || (bandActive && bpm in 40..240)
+            isEnabled = accepted || (active && bpm in 40..240)
         }
     }
 
@@ -161,27 +170,16 @@ class SmartBeatActivity : Activity() {
         if (!registered) {
             val filter = IntentFilter(BassCaptureService.ACTION_LEVEL)
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
-            else {
-                @Suppress("DEPRECATION")
-                registerReceiver(receiver, filter)
-            }
+            else { @Suppress("DEPRECATION") registerReceiver(receiver, filter) }
             registered = true
         }
         BassSettings.profiles.forEach { refreshButton(it.id, 0) }
     }
-
     override fun onPause() {
-        if (registered) {
-            unregisterReceiver(receiver)
-            registered = false
-        }
+        if (registered) { unregisterReceiver(receiver); registered = false }
         super.onPause()
     }
-
-    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = dp(radius).toFloat()
-    }
+    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
     private fun margin(bottom: Int = 0) = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(bottom) }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }
