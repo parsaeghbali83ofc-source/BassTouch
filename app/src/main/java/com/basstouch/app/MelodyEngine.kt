@@ -170,6 +170,30 @@ object MelodyEngine {
         return try { JSONArray(raw).length() } catch (_: Exception) { 0 }
     }
 
+    fun generationDiagnostics(context: Context): String {
+        val prefs = BassSettings.prefs(context)
+        val key = prefs.getString("melody_current_key", "").orEmpty()
+        val raw = prefs.getString("session_$key", "[]") ?: "[]"
+        val frames = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+        var peak = 0
+        var sum = 0L
+        var active = 0
+        var peakBass = 0
+        var peakHigh = 0
+        for (i in 0 until frames.length()) {
+            val f = try { frames.getJSONObject(i) } catch (_: Exception) { continue }
+            val e = f.optInt("e")
+            peak = maxOf(peak, e)
+            sum += e
+            if (e > 0) active++
+            peakBass = maxOf(peakBass, f.optInt("b"))
+            peakHigh = maxOf(peakHigh, f.optInt("h"))
+        }
+        val events = extractEvents(frames, prefs.getInt("melody_adaptation", 60), prefs.getLong("session_start_$key", 0L)).size
+        val average = if (frames.length() > 0) sum / frames.length() else 0
+        return "فریم: ${frames.length()} • انرژی اوج: $peak • میانگین: $average • فریم فعال: $active • بیس/زیر: $peakBass/$peakHigh • رویداد: $events"
+    }
+
     fun generateCandidates(context: Context): Int {
         val prefs = BassSettings.prefs(context)
         val key = prefs.getString("melody_current_key", "").orEmpty()
@@ -200,9 +224,9 @@ object MelodyEngine {
         }
         // Do not reject a valid but quiet recording just because its absolute
         // energy sits below the fixed silence floor.
-        if (peakEnergy < 2) return emptyList()
+        if (peakEnergy < 1) return emptyList()
         val fixedSilence = 9 - adaptation / 20
-        val silenceFloor = minOf(fixedSilence, maxOf(2, (peakEnergy * 0.14).toInt()))
+        val silenceFloor = minOf(fixedSilence, maxOf(1, (peakEnergy * 0.14).toInt()))
         for (i in 0 until frames.length()) {
             val frame = try { frames.getJSONObject(i) } catch (_: Exception) { continue }
             val energy = frame.optInt("e")
