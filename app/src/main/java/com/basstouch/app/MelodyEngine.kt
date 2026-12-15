@@ -470,10 +470,11 @@ object MelodyEngine {
         when (style) {
             // A: preserve only strong anchors and leave large intentional gaps.
             "sparse" -> {
-                val filtered = composed.filterIndexed { index, event ->
-                    val beatSlot = index % 4 == 0
+                val filtered = composed.filter { event ->
+                    val slot = (event.at / step).toInt()
+                    val beatSlot = slot % 4 == 0
                     beatSlot || (event.kind == "bass_sustain" && event.strength >= 55) ||
-                        (event.strength >= 82 && index % 2 == 0)
+                        (event.strength >= 82 && slot % 2 == 0)
                 }
                 return filtered to cycleDuration
             }
